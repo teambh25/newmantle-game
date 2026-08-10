@@ -18,6 +18,12 @@ admin_router = APIRouter(
 )
 
 
+@admin_router.get("/debug/error")
+async def raise_debug_error():
+    """Temporarily raises an error to verify exception logging."""
+    raise RuntimeError("Logging verification error")
+
+
 @admin_router.put("/quizzes", status_code=status.HTTP_200_OK)
 async def upsert_quiz(
     request: Request,
@@ -35,7 +41,9 @@ async def upsert_quiz(
     except exc.QuizValidationError as e:
         logger.error(str(e))
         raise HTTPException(status_code=422, detail=e.msg)
-    logger.success(f"date={quiz.date} answer={quiz.answer.word} word_count={len(quiz.scores)}")
+    logger.success(
+        f"date={quiz.date} answer={quiz.answer.word} word_count={len(quiz.scores)}"
+    )
     return {quiz.date: quiz.answer}
 
 

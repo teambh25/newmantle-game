@@ -18,12 +18,6 @@ admin_router = APIRouter(
 )
 
 
-@admin_router.get("/debug/error")
-async def raise_debug_error():
-    """Temporarily raises an error to verify exception logging."""
-    raise RuntimeError("Logging verification error")
-
-
 @admin_router.put("/quizzes", status_code=status.HTTP_200_OK)
 async def upsert_quiz(
     request: Request,

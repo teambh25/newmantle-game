@@ -41,7 +41,7 @@ GET /v2/stats/{user_id}/{date}
 ```
 
 - Auth 불필요 — `user_id`를 path parameter로 직접 받음
-- Redis only — 데이터 없으면 404 (TTL 48시간, 오늘/어제만 조회 가능)
+- Redis only — 데이터 없으면 404 (TTL 7일, 최근 7일 이내 기록만 조회 가능)
 
 ```json
 {

@@ -28,7 +28,7 @@ docker compose -f docker-compose.test.yml run --rm fastapi-test tests/unit/game/
 Client -> Nginx (SSL) -> FastAPI (port 8080) -> Redis
 ```
 
-- **No database** - Redis-only with AOF persistence. Data auto-expires via TTL (2 days).
+- **No database** - Redis-only with AOF persistence. Data auto-expires via TTL (quiz data: 2 days, user/guest stats: 7 days).
 - **4 Docker services**: fastapi, redis, nginx, certbot (auto-renewal)
 
 ### Code Structure (`fastapi/app/`)
@@ -53,7 +53,7 @@ Layered architecture: **Routers -> Services -> Repositories**
 - **Korean text**: Answers must be pure Hangul (가-힣). `utils.py` handles validation and initial consonant extraction.
 - **API versioning**: v1 returns simple responses; v2 returns answer metadata on correct guess / give-up.
 - **Exception flow**: Custom `BaseAppException` hierarchy -> exception handlers in `exceptions/handlers.py`.
-- **Logging**: Loguru with two sinks - `logs/app.log` (weekly) and `logs/game/{date}.log` (daily).
+- **Logging**: Loguru with two sinks - `logs/app.log` (weekly rotation) and `logs/events/{date}.jsonl` (daily rotation), both retained for 1 month.
 - **Tests**: pytest + pytest-asyncio + pytest-mock. Tests are in `fastapi/tests/unit/`.
 
 ##

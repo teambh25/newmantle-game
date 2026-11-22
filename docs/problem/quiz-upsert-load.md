@@ -46,7 +46,7 @@
 |---|---|---|---|
 | 1 | 대형 단일 `HSET`의 Redis 점유 | 못 한다. 7번 모두 크기가 같다 | 청킹으로 조치 완료, 효과 미검증 |
 | 2 | 유저 요청과의 경합 | 단독으로는 못 한다. 다른 원인과 겹칠 때 증상을 키운다 | 미확인 |
-| 3 | 메모리 압박과 스왑 | 한다. worker가 2개라 처음 커지는 요청도 1~2개다 | 미확인 (가설) |
+| 3 | 메모리 압박과 스왑 | 한다. worker가 2개라 처음 커지는 요청도 1~2개다 | **강한 정황** (worker kill 확인, 스왑은 추정) |
 | 4 | AOF fsync / rewrite 지연 | 부분적으로 한다 | 미확인 (가설) |
 | 5 | Redis `maxmemory` 근접 | 증상이 다르다(timeout이 아니라 쓰기 OOM 에러) | 미확인, 별도 리스크 |
 
@@ -67,6 +67,67 @@
 요청 하나가 원본 dict, 정렬 리스트, `scores_map`을 동시에 들고 있어 worker 메모리가 크게 늘어난다. 1GB 서버에서 worker가 처음 커질 때 스왑이나 페이지 회수가 일어나면 같은 서버의 Redis도 느려진다. 파이썬은 한번 늘린 힙을 잘 반환하지 않으므로 같은 worker의 다음 요청은 빠르다.
 
 - 확인 방법: DAG 실행 중 `vmstat 1`의 si/so, worker 프로세스 RSS, `dmesg`의 OOM 기록을 본다.
+
+2026-11-19 확인 결과 (상세는 다음 절)
+
+- 평시 메모리: `Mem 956Mi total / 472Mi available`, `Swap 739Mi used` → 등록 전부터 이미 스왑 사용 중
+- 등록 중 uvicorn 감시 프로세스가 worker를 kill하고 재생성한 로그 확인
+- `dmesg`에 OOM 기록 없음 → 죽은 이유는 OOM이 아니라 healthcheck 응답 실패
+- 남은 확인: 등록 중 `vmstat 1`의 si/so 급증 여부 (스왑이 멈춤의 원인인지 확정)
+
+### 등록 중 worker 재시작 (2026-11-19 확인)
+
+uvicorn 로그 (`docker logs`, 2026-11-18 등록 중)
+
+```
+08:14:58Z  INFO: Waiting for child process [32186]
+08:14:58Z  INFO: Child process [32186] died
+08:15:09Z  INFO: Started server process [33790]
+```
+
+uvicorn `--workers` 감시 프로세스의 동작 (uvicorn 0.38 `supervisors/multiprocess.py`)
+
+- worker는 **별도 스레드**(`always_pong`)로 감시 프로세스의 ping에 응답한다.
+- `timeout_worker_healthcheck`(기본 5초) 안에 응답이 없으면 hung으로 보고 `process.kill()` 후 새 worker를 띄운다.
+- 응답이 별도 스레드라 이벤트 루프 점유만으로는 kill되지 않는다. **프로세스 전체가 5초 이상 멈춰야** 한다.
+- 멈춤의 원인으로는 스왑(후보 3)이 가장 유력하다. GIL을 5초 이상 잡는 단일 호출(pydantic 파싱)은 측정값이 1~4.3초라 단독 원인일 가능성은 낮다.
+
+`app.log`에서 보이는 패턴
+
+- `body_read → pydantic_parse` 로그 후 `SUCCESS` 없이 끝나는 등록 요청이 여러 번 나온다 → 처리 중 worker가 kill된 요청이고, Airflow 재시도로 성공한다.
+- 같은 시간대 게임 요청에서 Redis `TimeoutError`가 수십 건 나온다. 스왑으로 같은 서버의 Redis도 느려진 것으로 설명된다.
+- "초반 1~2회만 실패"와도 맞는다: 메모리가 처음 크게 늘어나는 요청들에서 스왑과 kill이 일어난다.
+
+재시작이 등록 때문이라는 근거
+
+- 이벤트 로그가 결손된 11일 + 11/18이 모두 일·수·금 = 등록 DAG 스케줄(`0 17 * * 0,3,5`, KST 17시). git 배포 기록과는 맞지 않는다.
+- 이벤트 로그가 끊긴 시각 = `app.log`의 첫 등록 요청 시각
+
+| 날짜 | 이벤트 로그 끊긴 시각 | app.log 첫 등록 요청 |
+|------|---------------------|----------------------|
+| 10/14 | 08:06Z (KST 17:06) | 08:06:31Z |
+| 11/18 | 11:08Z (KST 20:08) | 11:08:43Z (DAG 재실행) |
+
+- 예외: 10/31 14:31Z 재시작은 등록과 무관 (장애 기간)
+
+uvicorn 로그 확인 방법
+
+- uvicorn 로그는 loguru가 아닌 stdout/stderr → docker json 로그 파일
+- 로그 rotation 설정이 없어 파일이 5.5GB(2026-11-19) → `docker logs --since`는 전체를 읽어 매우 느림. 끝부분만 잘라서 검색한다.
+
+```bash
+LOG=$(docker inspect -f '{{.LogPath}}' $(docker compose ps -q fastapi))
+sudo tail -c 300M "$LOG" | LC_ALL=C grep -F '"time":"2026-11-18T08:1' \
+  | LC_ALL=C grep -iE "child|died|terminat|kill|Started server|Waiting"
+```
+
+- docker 로그 rotation(`logging: {driver: json-file, options: {max-size: "50m", max-file: "5"}}`)은 아직 설정하지 않았다. 적용하면 컨테이너가 재생성(=재시작)된다.
+
+부작용: 게임 이벤트 로그 결손
+
+- worker가 재생성되면 loguru sink가 새로 열리면서 이전 이벤트 로그 파일이 압축되지 않은 채 남고, 수집 DAG가 이 파일을 받지 못한다.
+- 이 때문에 과거 11일(모두 일·수·금 등록일)의 이벤트 로그가 하루의 약 70%씩 영구 결손됐다.
+- 결손 분석과 응급처치(서버 loguru 변경 포함): [newmantle-quiz `docs/specs/event-log-collection/`](../../../newmantle-quiz/docs/specs/event-log-collection/) — 결손 분석은 plan.md Context, 서버 쪽 작업은 plan.md Phase 1
 
 ### 후보 4: AOF fsync / rewrite 지연
 
@@ -91,7 +152,7 @@
 | 단계 | 내용 | 변경 범위 | 해결하는 것 | 상태 |
 |---|---|---|---|---|
 | 0 | Redis `HSET` 청킹 | 서버 코드 | 후보 1 | 완료 |
-| 1 | prod 측정 | 없음 | 원인 판별 | 다음 할 일 |
+| 1 | prod 측정 | 없음 | 원인 판별 | 진행 중 (worker kill 확인, `vmstat` 남음) |
 | 2 | DAG 호출 방식 변경 | Airflow | 후보 2, 4, 5, 총 호출 수 | 대기 |
 | 3 | 이벤트 루프 격리와 동시 실행 제한 | 서버 코드(소) | 이벤트 루프 점유, 후보 3 | 대기 |
 | 4 | 등록을 요청 경로 밖으로 분리 | 서버 코드 + Airflow | HTTP timeout, worker 점유 | 필요 시 |
@@ -139,9 +200,13 @@
 ### 3단계: 이벤트 루프 격리와 동시 실행 제한
 
 - 검증과 빌드를 `asyncio.to_thread`로 옮긴다. 목적은 빌드를 빠르게 하는 것이 아니라 그동안 게임 요청이 처리되게 하는 것이므로 스레드로 충분하다.
+  - 단, worker kill(스왑에 의한 프로세스 정지)은 막지 못한다. kill 방지는 메모리 피크를 줄이는 쪽(락, worker 수, 5단계)이 필요하다.
 - pydantic 파싱(약 1초)은 단일 네이티브 호출이라 스레드로 옮겨도 막힐 가능성이 크다. 이 구간은 4단계나 5단계에서만 없어진다.
 - 등록을 동시에 하나만 실행하도록 락을 둔다. worker 2개가 동시에 커지는 것을 막아 메모리 피크에 상한이 생긴다.
 - `ProcessPoolExecutor`는 프로세스가 하나 더 떠 1GB 환경에서 메모리 부담이 크므로 쓰지 않는다.
+- worker kill 대응 후보 (검토 중)
+  - uvicorn worker 수 축소(2 → 1): 메모리 사용이 줄고, 이벤트 로그의 worker별 이중 sink 문제도 함께 사라진다. 처리량 감소 영향 확인 필요
+  - `--timeout-worker-healthcheck` 증가: kill은 막지만 스왑에 의한 정지 자체는 남는다. 보조 수단
 
 ### 4단계: 등록을 요청 경로 밖으로 분리 (필요 시)
 

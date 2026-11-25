@@ -125,9 +125,22 @@ sudo tail -c 300M "$LOG" | LC_ALL=C grep -F '"time":"2026-11-18T08:1' \
 
 부작용: 게임 이벤트 로그 결손
 
-- worker가 재생성되면 loguru sink가 새로 열리면서 이전 이벤트 로그 파일이 압축되지 않은 채 남고, 수집 DAG가 이 파일을 받지 못한다.
+- 원인: worker가 재생성되면 loguru sink가 새로 열리면서 이전 이벤트 로그 파일이 압축되지 않은 채 남고, 수집 DAG가 이 파일을 받지 못했다.
 - 이 때문에 과거 11일(모두 일·수·금 등록일)의 이벤트 로그가 하루의 약 70%씩 영구 결손됐다.
-- 결손 분석과 응급처치(서버 loguru 변경 포함): [newmantle-quiz `docs/specs/event-log-collection/`](../../../newmantle-quiz/docs/specs/event-log-collection/) — 결손 분석은 plan.md Context, 서버 쪽 작업은 plan.md Phase 1
+- 결손 분석과 응급처치 상세: [newmantle-quiz `docs/specs/event-log-collection/`](../../../newmantle-quiz/docs/specs/event-log-collection/) (plan.md Context, Phase 1)
+
+응급처치 (2026-11-24, PR #6) — 파일 단위 결손은 더 생기지 않는다
+
+- 이벤트 로그를 worker(PID)별 파일 `logs/raw-events/{UTC 날짜}.{pid}.jsonl`로 쓰고, 서버에서는 압축하지 않는다. 압축은 수집 DAG가 전송할 때 한다.
+- worker가 재생성돼도 이전 파일은 그대로 남고, DAG가 파일명 날짜 기준으로 모두 가져간다.
+- 보관은 파일명 날짜 기준 30일(`cleanup_old_events`). 서버에 남아 있던 옛 `logs/events/` 파일은 로컬로 이관한 뒤 삭제했다.
+
+앞으로 서버에서 할 일
+
+1. **근본 원인: 등록 중 worker kill 방지** — 이 문서 3절의 단계를 따른다. kill되면 loguru `enqueue` 큐에 남아 있던 몇 줄은 여전히 잃는다.
+2. **PID 분리는 유지** — 압축이 빠진 뒤로 PID 분리는 손실 방지가 아니라 "파일 하나에 쓰는 프로세스 하나"라는 정리 목적이다. worker를 1개로 줄여도 그대로 둬도 된다.
+
+참고: 파일명은 UTC 날짜를 유지한다(KST로 바꾸지 않음). 파일명 D에는 KST D+1의 로그가 담기고, 00:00~15:00 UTC 사이에 재시작한 날은 rotation 때 이전 파일이 `D.{pid}.{생성 시각}.jsonl`로 이름이 바뀐다. 손실은 아니며 DAG도 수집한다.
 
 ### 후보 4: AOF fsync / rewrite 지연
 
@@ -205,7 +218,7 @@ sudo tail -c 300M "$LOG" | LC_ALL=C grep -F '"time":"2026-11-18T08:1' \
 - 등록을 동시에 하나만 실행하도록 락을 둔다. worker 2개가 동시에 커지는 것을 막아 메모리 피크에 상한이 생긴다.
 - `ProcessPoolExecutor`는 프로세스가 하나 더 떠 1GB 환경에서 메모리 부담이 크므로 쓰지 않는다.
 - worker kill 대응 후보 (검토 중)
-  - uvicorn worker 수 축소(2 → 1): 메모리 사용이 줄고, 이벤트 로그의 worker별 이중 sink 문제도 함께 사라진다. 처리량 감소 영향 확인 필요
+  - uvicorn worker 수 축소(2 → 1): 메모리 사용이 준다. 처리량 감소 영향 확인 필요 (이벤트 로그 이중 sink 문제는 PID별 파일 분리로 이미 해결됨)
   - `--timeout-worker-healthcheck` 증가: kill은 막지만 스왑에 의한 정지 자체는 남는다. 보조 수단
 
 ### 4단계: 등록을 요청 경로 밖으로 분리 (필요 시)

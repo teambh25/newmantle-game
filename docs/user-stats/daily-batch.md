@@ -182,7 +182,7 @@ class FlushResponse(BaseModel):
 
 | 항목 | 값 |
 |------|-----|
-| schedule | 데이터 확인 후 결정 (가장 한적한 시간대) |
+| schedule | 매일 17:30 (KST) |
 | retry | 3회, 간격 5분 |
 | timeout | 5분 |
 

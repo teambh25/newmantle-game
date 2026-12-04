@@ -4,7 +4,20 @@ This file provides guidance to Claude Code (claude.ai/code) when working with co
 
 ## Project Overview
 
-Korean word guessing game API (similar to Semantle). FastAPI backend with Redis as the sole data store, fronted by Nginx with SSL.
+Korean word guessing game API (similar to Semantle). FastAPI backend fronted by Nginx with SSL.
+
+- **Redis** is the primary store (AOF persistence). Data auto-expires via TTL, so preserve the established key patterns and TTL behavior when changing persistence.
+- **PostgreSQL (Supabase)** persists user stats and also handles auth. It is external and not part of Docker Compose.
+
+## Operating Context
+
+- **Server**: Oracle Cloud free tier, 2 vCPU / 1 GB RAM. Keep memory use and per-request work low.
+- **Instance may be terminated without warning** (free tier risk). That is why durable data (user stats, auth) lives in Supabase rather than on the server.
+- **Traffic**: ~2,000 DAU on weekdays, ~1,000 DAU on weekends.
+- **Scheduled jobs run in a local Airflow** on a personal desktop, not in this app. Airflow calls the admin API:
+  - Stats flush (Redis -> Supabase): daily at 17:30 KST
+  - Quiz registration: Wed/Fri/Sun at 17:00 KST
+- **Scheduled runs can be missed** when the desktop is off. Jobs must be safe to re-run later for a past date.
 
 ## Commands
 
@@ -15,48 +28,26 @@ sudo docker-compose up -d
 # Run tests
 docker compose -f docker-compose.test.yml run --rm fastapi-test
 
-# Lint & format (from fastapi/ directory)
-cd fastapi && ruff check --fix && ruff format
-
 # Run a single test
 docker compose -f docker-compose.test.yml run --rm fastapi-test tests/unit/game/test_service.py -v
+
+# Lint & format (from fastapi/ directory)
+cd fastapi && ruff check --fix && ruff format
 ```
 
-## Architecture
+## Conventions
 
-```
-Client -> Nginx (SSL) -> FastAPI (port 8080) -> Redis
-```
+- **Layering**: Routers -> Services -> Repositories. Keep routers thin, put business rules in services, and isolate Redis/DB access in repositories.
+- **Timezone**: Dates follow Seoul time (KST, UTC+9).
+- **Errors & responses**: Use the custom `BaseAppException` hierarchy and existing `app.schemas` models rather than raw HTTP errors or ad-hoc response shapes.
+- **Secrets**: Create local config from `.env.example`; never commit secrets.
+- **Tests**: Follow the rules in [fastapi/tests/README.md](fastapi/tests/README.md).
+- **Commits**: Conventional Commits with a scope, e.g. `feat(game): ...`, `fix(admin): ...`, `test(stats): ...`, `docs: ...`. Keep commits focused and imperative.
+- **PRs**: Explain the behavior change, list affected endpoints or Redis keys, and include test results.
 
-- **No database** - Redis-only with AOF persistence. Data auto-expires via TTL (quiz data: 2 days, user/guest stats: 7 days).
-- **4 Docker services**: fastapi, redis, nginx, certbot (auto-renewal)
+## Rules
 
-### Code Structure (`fastapi/app/`)
-
-Layered architecture: **Routers -> Services -> Repositories**
-- `features/game/` - Game endpoints (v1 legacy at `/quizzes/`, v2 at `/v2/quizzes/`)
-- `features/admin/` - Quiz CRUD (HTTP Basic Auth protected)
-- `cores/` - Config (pydantic Settings), Redis pool, auth, logging, lifespan events
-- `dependencies/` - FastAPI `Depends()` wiring for services, repos, Redis client
-- `schemas/` - Pydantic request/response models
-- `utils.py` - Hangul validation, initial consonant extraction, date/timezone helpers
-
-### Redis Key Patterns
-
-- `quiz:{date}:answers` (string) - Answer JSON (word, tag, description)
-- `quiz:{date}:scores` (hash) - word -> `{score}|{rank}`
-- `quiz:{date}:ranking` (hash) - rank -> `{word}|{score}`
-
-### Key Conventions
-
-- **Timezone**: Seoul (KST, UTC+9) via `ZoneInfo`. Game log rotation at 15:00 UTC (= midnight KST).
-- **Korean text**: Answers must be pure Hangul (가-힣). `utils.py` handles validation and initial consonant extraction.
-- **API versioning**: v1 returns simple responses; v2 returns answer metadata on correct guess / give-up.
-- **Exception flow**: Custom `BaseAppException` hierarchy -> exception handlers in `exceptions/handlers.py`.
-- **Logging**: Loguru with two sinks - `logs/app.log` (weekly rotation) and `logs/raw-events/{date}.{pid}.jsonl` (daily rotation at 15:00 UTC, uncompressed, one file per worker), both retained for 1 month. Event retention is a custom cleanup of the whole directory by filename date (same axis as the collection DAG) because loguru's retention only sees the current PID's files.
-- **Tests**: pytest + pytest-asyncio + pytest-mock. Tests are in `fastapi/tests/unit/`.
-
-##
-
-- **v1 is finalized and currently in production. Do not app/features/game/v1 modify this version**
-- Please write all comments in **English instead of Korean**.
+- **v1 is finalized and currently in production. Do not modify `app/features/game/v1`.**
+- Write all comments in **English instead of Korean**.
+- Do not point to docs from code comments (e.g. "see docs/..."). Write a brief explanation in the comment itself so the code is understandable on its own, without having to update the code whenever docs change.
+- Always end every response with a summary of: changes made, items needing review, and verification & follow-up tasks.

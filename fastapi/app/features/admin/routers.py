@@ -119,10 +119,13 @@ async def flush_stats(
     body: schemas.FlushRequest,
     stat_service: StatService = Depends(get_stat_service),
 ):
-    flushed_count, skipped_count = await stat_service.flush_to_db(body.date)
-    logger.success(f"date={body.date} flushed={flushed_count} skipped={skipped_count}")
+    result = await stat_service.flush_to_db(body.date)
+    logger.success(
+        f"date={body.date} flushed={result.flushed} "
+        f"written={result.written} skipped={result.skipped}"
+    )
     return schemas.FlushResponse(
         date=body.date,
-        flushed_count=flushed_count,
-        skipped_count=skipped_count,
+        flushed_count=result.flushed,
+        skipped_count=result.skipped,
     )

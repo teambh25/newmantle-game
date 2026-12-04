@@ -7,9 +7,10 @@ import datetime
 
 import pytest
 import pytest_asyncio
-from sqlalchemy import select
+from sqlalchemy import select, text
 
 from app.features.common.redis_keys import RedisStatKeys
+from app.features.stats.dto import FlushResult
 from app.models import UserQuizResult
 from tests.integration.stats.conftest import (
     cleanup_guest_stat_keys,
@@ -64,6 +65,18 @@ async def _fetch_db_row(db_session, user_id, quiz_date) -> UserQuizResult | None
     return result.scalar_one_or_none()
 
 
+async def _fetch_ctid(db_session, user_id, quiz_date) -> str:
+    """Fetch the physical row location; it changes whenever the row is rewritten."""
+    result = await db_session.execute(
+        text(
+            "SELECT ctid::text FROM user_quiz_results "
+            "WHERE user_id = :user_id AND quiz_date = :quiz_date"
+        ),
+        {"user_id": user_id, "quiz_date": quiz_date},
+    )
+    return result.scalar_one()
+
+
 class TestFlushBasic:
     @pytest.mark.asyncio
     async def test_single_user_flush(self, repo, redis_client, db_session):
@@ -74,9 +87,9 @@ class TestFlushBasic:
             {"status": "FAIL", "guesses": "2", "hints": "1"},
         )
 
-        flushed, skipped = await repo.flush_stats(TEST_DATE)
+        result = await repo.flush_stats(TEST_DATE)
 
-        assert (flushed, skipped) == (1, 0)
+        assert result == FlushResult(flushed=1, written=1, skipped=0)
         row = await _fetch_db_row(db_session, TEST_USER_A, TEST_DATE)
         assert row is not None
         assert row.status.value == "FAIL"
@@ -104,18 +117,18 @@ class TestFlushBasic:
             {"status": "FAIL", "guesses": "1"},
         )
 
-        flushed, skipped = await repo.flush_stats(TEST_DATE)
+        result = await repo.flush_stats(TEST_DATE)
 
-        assert (flushed, skipped) == (3, 0)
+        assert result == FlushResult(flushed=3, written=3, skipped=0)
         for uid in [TEST_USER_A, TEST_USER_B, TEST_USER_C]:
             row = await _fetch_db_row(db_session, uid, TEST_DATE)
             assert row is not None
 
     @pytest.mark.asyncio
     async def test_empty_redis(self, repo):
-        flushed, skipped = await repo.flush_stats(TEST_DATE)
+        result = await repo.flush_stats(TEST_DATE)
 
-        assert (flushed, skipped) == (0, 0)
+        assert result == FlushResult(flushed=0, written=0, skipped=0)
 
     @pytest.mark.asyncio
     async def test_idempotency(self, repo, redis_client, db_session):
@@ -129,7 +142,9 @@ class TestFlushBasic:
         first = await repo.flush_stats(TEST_DATE)
         second = await repo.flush_stats(TEST_DATE)
 
-        assert first == second
+        assert first == FlushResult(flushed=1, written=1, skipped=0)
+        # Identical values are read again but not rewritten
+        assert second == FlushResult(flushed=1, written=0, skipped=0)
         row = await _fetch_db_row(db_session, TEST_USER_A, TEST_DATE)
         assert row is not None
         assert row.status.value == "SUCCESS"
@@ -151,9 +166,9 @@ class TestFlushBasic:
             {"status": "SUCCESS", "guesses": "2"},
         )
 
-        flushed, skipped = await repo.flush_stats(TEST_DATE)
+        result = await repo.flush_stats(TEST_DATE)
 
-        assert (flushed, skipped) == (1, 0)
+        assert result == FlushResult(flushed=1, written=1, skipped=0)
         row_flushed = await _fetch_db_row(db_session, TEST_USER_A, TEST_DATE)
         assert row_flushed is not None
         row_other = await _fetch_db_row(db_session, TEST_USER_A, TEST_DATE_OTHER)
@@ -210,9 +225,9 @@ class TestFlushBasic:
             {"status": "SUCCESS", "guesses": "5", "hints": "2"},
         )
 
-        flushed, skipped = await repo.flush_stats(TEST_DATE)
+        result = await repo.flush_stats(TEST_DATE)
 
-        assert (flushed, skipped) == (1, 0)
+        assert result == FlushResult(flushed=1, written=1, skipped=0)
         # Expire cached ORM state to re-read from DB
         db_session.expire_all()
         row = await _fetch_db_row(db_session, TEST_USER_A, TEST_DATE)
@@ -220,6 +235,73 @@ class TestFlushBasic:
         assert row.status.value == "SUCCESS"
         assert row.guess_count == 5
         assert row.hint_count == 2
+
+
+class TestFlushSkipsUnchanged:
+    @pytest.mark.asyncio
+    async def test_unchanged_row_is_not_rewritten(self, repo, redis_client, db_session):
+        await _write_stat(
+            redis_client,
+            TEST_USER_A,
+            TEST_DATE,
+            {"status": "SUCCESS", "guesses": "3", "hints": "1"},
+        )
+        await repo.flush_stats(TEST_DATE)
+        ctid_before = await _fetch_ctid(db_session, TEST_USER_A, TEST_DATE)
+
+        await repo.flush_stats(TEST_DATE)
+
+        # An UPDATE writes a new row version, which moves the ctid
+        assert await _fetch_ctid(db_session, TEST_USER_A, TEST_DATE) == ctid_before
+
+    @pytest.mark.asyncio
+    @pytest.mark.parametrize(
+        ("change", "expected"),
+        [
+            ({"hints": "2"}, ("FAIL", 3, 2)),
+            ({"guesses": "4"}, ("FAIL", 4, 1)),
+            ({"status": "SUCCESS"}, ("SUCCESS", 3, 1)),
+        ],
+        ids=["hint_count", "guess_count", "status"],
+    )
+    async def test_single_field_change_is_updated(
+        self, repo, redis_client, db_session, change, expected
+    ):
+        await _write_stat(
+            redis_client,
+            TEST_USER_A,
+            TEST_DATE,
+            {"status": "FAIL", "guesses": "3", "hints": "1"},
+        )
+        await _write_stat(
+            redis_client,
+            TEST_USER_B,
+            TEST_DATE,
+            {"status": "FAIL", "guesses": "2", "hints": "0"},
+        )
+        await repo.flush_stats(TEST_DATE)
+        ctid_b_before = await _fetch_ctid(db_session, TEST_USER_B, TEST_DATE)
+
+        # Only one field of user A changes; user B stays identical
+        await _write_stat(redis_client, TEST_USER_A, TEST_DATE, change)
+
+        result = await repo.flush_stats(TEST_DATE)
+
+        assert result == FlushResult(flushed=2, written=1, skipped=0)
+        db_session.expire_all()
+        row_a = await _fetch_db_row(db_session, TEST_USER_A, TEST_DATE)
+        assert row_a is not None
+        assert (row_a.status.value, row_a.guess_count, row_a.hint_count) == expected
+
+        # User B keeps its values and is not rewritten
+        row_b = await _fetch_db_row(db_session, TEST_USER_B, TEST_DATE)
+        assert row_b is not None
+        assert (row_b.status.value, row_b.guess_count, row_b.hint_count) == (
+            "FAIL",
+            2,
+            0,
+        )
+        assert await _fetch_ctid(db_session, TEST_USER_B, TEST_DATE) == ctid_b_before
 
 
 class TestFlushExcludesGuest:
@@ -236,9 +318,9 @@ class TestFlushExcludesGuest:
             guest_key, mapping={"status": "SUCCESS", "guesses": "2", "hints": "0"}
         )
 
-        flushed, skipped = await repo.flush_stats(TEST_DATE)
+        result = await repo.flush_stats(TEST_DATE)
 
-        assert flushed == 0
+        assert result.flushed == 0
         row = await _fetch_db_row(db_session, TEST_GUEST_A, TEST_DATE)
         assert row is None
         assert await redis_client.exists(guest_key) == 1

@@ -1,7 +1,7 @@
 import datetime
 
 import redis.asyncio as redis
-from sqlalchemy import select
+from sqlalchemy import select, tuple_
 from sqlalchemy.dialects.postgresql import insert
 from sqlalchemy.ext.asyncio import AsyncSession
 
@@ -13,7 +13,7 @@ from app.features.common.redis_scripts import (
     RECORD_GUESS_SCRIPT,
     RECORD_HINT_SCRIPT,
 )
-from app.features.stats.dto import QuizResultEntry, ResultMap
+from app.features.stats.dto import FlushResult, QuizResultEntry, ResultMap
 from app.models import UserQuizResult
 
 
@@ -137,13 +137,11 @@ class StatRepository:
 
     # --- Batch: Redis → DB flush ---
 
-    async def flush_stats(self, quiz_date: datetime.date) -> tuple[int, int]:
+    async def flush_stats(self, quiz_date: datetime.date) -> FlushResult:
         """Scan Redis stats for a date and flush to DB in streaming chunks.
 
         Processes keys in CHUNK_SIZE batches during SCAN iteration
         to avoid loading all keys into memory at once.
-
-        Returns (flushed_count, skipped_count).
         """
         pattern = f"user:*:quiz:{quiz_date}:stat"
 
@@ -151,33 +149,41 @@ class StatRepository:
         keys_chunk: list[str] = []
 
         total_flushed = 0
+        total_written = 0
         total_skipped = 0
 
         async for key in self.redis.scan_iter(match=pattern, count=CHUNK_SIZE):
             keys_chunk.append(key)
 
             if len(keys_chunk) >= CHUNK_SIZE:
-                flushed, skipped = await self._process_and_upsert_chunk(
+                flushed, written, skipped = await self._process_and_upsert_chunk(
                     quiz_date, keys_chunk
                 )
                 total_flushed += flushed
+                total_written += written
                 total_skipped += skipped
                 keys_chunk.clear()
 
         # Flush remaining keys
         if keys_chunk:
-            flushed, skipped = await self._process_and_upsert_chunk(
+            flushed, written, skipped = await self._process_and_upsert_chunk(
                 quiz_date, keys_chunk
             )
             total_flushed += flushed
+            total_written += written
             total_skipped += skipped
 
-        return total_flushed, total_skipped
+        return FlushResult(
+            flushed=total_flushed, written=total_written, skipped=total_skipped
+        )
 
     async def _process_and_upsert_chunk(
         self, quiz_date: datetime.date, keys: list[str]
-    ) -> tuple[int, int]:
-        """Fetch hash data for keys via pipeline, parse into DB rows, and upsert."""
+    ) -> tuple[int, int, int]:
+        """Fetch hash data for keys via pipeline, parse into DB rows, and upsert.
+
+        Returns (flushed, written, skipped).
+        """
         async with self.redis.pipeline(transaction=False) as pipe:
             for key in keys:
                 pipe.hgetall(key)
@@ -206,18 +212,19 @@ class StatRepository:
                 }
             )
 
-        if rows:
-            await self._upsert_results(rows)
+        written = await self._upsert_results(rows) if rows else 0
 
-        return len(rows), skipped
+        return len(rows), written, skipped
 
-    async def _upsert_results(self, results: list[dict]) -> None:
-        """Batch upsert quiz results.
+    async def _upsert_results(self, results: list[dict]) -> int:
+        """Batch upsert quiz results, skipping rows whose values are unchanged.
 
         Each dict: {user_id, quiz_date, status, guess_count, hint_count}
+
+        Returns the number of rows actually inserted or updated.
         """
         if not results:
-            return
+            return 0
         stmt = insert(UserQuizResult).values(results)
         stmt = stmt.on_conflict_do_update(
             index_elements=["user_id", "quiz_date"],
@@ -226,9 +233,22 @@ class StatRepository:
                 "guess_count": stmt.excluded.guess_count,
                 "hint_count": stmt.excluded.hint_count,
             },
+            # Rewriting identical values only creates dead tuples and WAL
+            where=tuple_(
+                UserQuizResult.status,
+                UserQuizResult.guess_count,
+                UserQuizResult.hint_count,
+            ).is_distinct_from(
+                tuple_(
+                    stmt.excluded.status,
+                    stmt.excluded.guess_count,
+                    stmt.excluded.hint_count,
+                )
+            ),
         )
-        await self.session.execute(stmt)
+        result = await self.session.execute(stmt)
         await self.session.commit()
+        return result.rowcount
 
     # --- Guest: stat migration ---
 

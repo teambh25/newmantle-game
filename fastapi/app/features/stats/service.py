@@ -11,7 +11,7 @@ from app.features.stats.calculator import (
     calc_max_streak,
     to_calendar_status,
 )
-from app.features.stats.dto import QuizResultEntry, ResultMap
+from app.features.stats.dto import FlushResult, QuizResultEntry, ResultMap
 from app.features.stats.repository import StatRepository
 from app.models import UserQuizStatus
 from app.schemas.stats import (
@@ -65,11 +65,8 @@ class StatService:
 
     # --- Batch ---
 
-    async def flush_to_db(self, quiz_date: datetime.date) -> tuple[int, int]:
-        """Flush Redis stats for a given date to DB.
-
-        Returns (flushed_count, skipped_count).
-        """
+    async def flush_to_db(self, quiz_date: datetime.date) -> FlushResult:
+        """Flush Redis stats for a given date to DB."""
         return await self.stat_repo.flush_stats(quiz_date)
 
     # --- Query ---

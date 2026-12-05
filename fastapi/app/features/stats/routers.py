@@ -24,14 +24,14 @@ stats_router = APIRouter(prefix="/v2/stats", tags=["Stats"])
 )
 async def get_stats_overview(
     start_date: datetime.date,
-    end_date: datetime.date,
     stat_service: StatService = Depends(get_stat_service),
     user_id: str = Depends(get_current_user),
 ):
+    # end_date is no longer accepted: the server's today is the end of the range.
+    # Clients that still send it keep working because undeclared query
+    # parameters are ignored.
     try:
-        calendar, summary = await stat_service.get_overview(
-            user_id, start_date, end_date
-        )
+        calendar, summary = await stat_service.get_overview(user_id, start_date)
         return StatOverviewResp(calendar=calendar, summary=summary)
     except exc.InvalidDateRange as e:
         raise HTTPException(status_code=400, detail=str(e))

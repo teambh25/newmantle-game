@@ -72,10 +72,14 @@ class StatService:
     # --- Query ---
 
     async def get_overview(
-        self, user_id: str, start_date: datetime.date, end_date: datetime.date
+        self, user_id: str, start_date: datetime.date
     ) -> tuple[list[CalendarEntry], StatSummary]:
+        # The range always ends at the server's today (KST). Recent records live
+        # only in Redis with a TTL measured on the server clock, so the recent
+        # window and current_streak must follow server time, not the client's.
+        end_date = self.today
         if start_date > end_date:
-            raise exc.InvalidDateRange("start_date must not be after end_date")
+            raise exc.InvalidDateRange("start_date must not be after today")
         result_map = await self.stat_repo.fetch_all_results(user_id, end_date)
         outage_dates = set(await self.outage_repo.fetch_all())
 

@@ -52,6 +52,37 @@ class TestCalcCurrentStreak:
         }
         assert calc_current_streak(result_map, set(), D(2026, 3, 13)) == 2
 
+    def test_end_date_is_giveup_resets_streak(self):
+        # Giving up settles the day as failed, unlike FAIL (not solved yet),
+        # so the streak ends immediately instead of counting from the day before
+        result_map = {
+            D(2026, 3, 11): make_entry("SUCCESS"),
+            D(2026, 3, 12): make_entry("SUCCESS"),
+            D(2026, 3, 13): make_entry("GIVEUP"),
+        }
+        assert calc_current_streak(result_map, set(), D(2026, 3, 13)) == 0
+
+    def test_end_date_giveup_on_outage_is_ignored(self):
+        # Outage days are neutral for fairness, so even a give-up on end_date
+        # does not reset the streak
+        result_map = {
+            D(2026, 3, 11): make_entry("SUCCESS"),
+            D(2026, 3, 12): make_entry("SUCCESS"),
+            D(2026, 3, 13): make_entry("GIVEUP"),
+        }
+        outage = {D(2026, 3, 13)}
+        assert calc_current_streak(result_map, outage, D(2026, 3, 13)) == 2
+
+    def test_giveup_before_end_date_breaks_streak(self):
+        # Only end_date may still be in progress; an earlier give-up is final
+        result_map = {
+            D(2026, 3, 10): make_entry("SUCCESS"),
+            D(2026, 3, 11): make_entry("GIVEUP"),
+            D(2026, 3, 12): make_entry("SUCCESS"),
+            D(2026, 3, 13): make_entry("SUCCESS"),
+        }
+        assert calc_current_streak(result_map, set(), D(2026, 3, 13)) == 2
+
     def test_end_date_no_record(self):
         result_map = {
             D(2026, 3, 12): make_entry("SUCCESS"),

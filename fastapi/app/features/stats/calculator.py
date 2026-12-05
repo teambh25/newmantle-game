@@ -20,8 +20,20 @@ def calc_current_streak(
     outage_dates: set[datetime.date],
     end_date: datetime.date,
 ) -> int:
-    """Count consecutive SUCCESS days backwards from end_date."""
+    """Count consecutive SUCCESS days backwards from end_date.
+
+    end_date may still be in progress, so FAIL (not solved yet) or no record
+    on end_date counts from the day before. GIVEUP settles end_date as failed
+    and resets the streak to 0. Outage days are ignored regardless of record.
+    """
     end_entry = result_map.get(end_date)
+    if (
+        end_date not in outage_dates
+        and end_entry
+        and end_entry.status == UserQuizStatus.GIVEUP.value
+    ):
+        return 0
+
     current = end_date
     if not end_entry or end_entry.status != UserQuizStatus.SUCCESS.value:
         current = end_date - datetime.timedelta(days=1)

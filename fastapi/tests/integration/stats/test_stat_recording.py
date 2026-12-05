@@ -285,3 +285,44 @@ class TestGuestKeyRouting:
 
         assert user_data.get("status") == "SUCCESS"
         assert guest_data.get("status") == "FAIL"
+
+
+async def _wrong_guess(repo):
+    await repo.record_guess(TEST_USER_A, False, TEST_DATE, is_correct=False)
+
+
+async def _correct_guess(repo):
+    await repo.record_guess(TEST_USER_A, False, TEST_DATE, is_correct=True)
+
+
+async def _hint(repo):
+    await repo.record_hint(TEST_USER_A, False, TEST_DATE)
+
+
+async def _giveup(repo):
+    await repo.record_giveup(TEST_USER_A, False, TEST_DATE)
+
+
+class TestKeyExpiry:
+    """Keys must outlive the recent window read from Redis.
+
+    Recent-record reads treat a missing key inside the window as "not played",
+    so a key may not expire while its date is still inside the window, even
+    for a request that crosses midnight. The TTL is the window plus a margin.
+    """
+
+    WINDOW_SECONDS = RedisStatKeys.RECENT_DAYS * 24 * 60 * 60
+    MARGIN_SECONDS = 60 * 60
+
+    @pytest.mark.asyncio
+    @pytest.mark.parametrize(
+        "record",
+        [_wrong_guess, _correct_guess, _hint, _giveup],
+        ids=["wrong_guess", "correct_guess", "hint", "giveup"],
+    )
+    async def test_ttl_is_window_plus_margin(self, redis_repo, redis_client, record):
+        await record(redis_repo)
+
+        key = RedisStatKeys.from_user_and_date(TEST_USER_A, TEST_DATE).key
+        ttl = await redis_client.ttl(key)
+        assert self.WINDOW_SECONDS < ttl <= self.WINDOW_SECONDS + self.MARGIN_SECONDS

@@ -18,7 +18,9 @@ GUEST_ID = "00000000-0000-0000-0000-000000000002"
 GUEST_STAT_DATA = {"status": "SUCCESS", "guesses": "3", "hints": "1"}
 USER_STAT_DATA = {"status": "FAIL", "guesses": "5", "hints": "0"}
 
-_TTL_DATES = [TODAY - datetime.timedelta(days=i) for i in range(RedisStatKeys.TTL_DAYS)]
+_TTL_DATES = [
+    TODAY - datetime.timedelta(days=i) for i in range(RedisStatKeys.RECENT_DAYS)
+]
 
 
 async def seed_guest(redis_client, date: datetime.date):

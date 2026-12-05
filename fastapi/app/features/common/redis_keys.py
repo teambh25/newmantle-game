@@ -69,10 +69,16 @@ class RedisQuizData:
 
 @dataclass(frozen=True)
 class RedisStatKeys:
-    TTL_DAYS: ClassVar[int] = 7
+    # Days of recent records read from Redis (today included). Reads treat a
+    # missing key inside this window as "not played", so keys must not expire
+    # while their date is still inside it.
+    RECENT_DAYS: ClassVar[int] = 7
+    # Extra lifetime past the window, so a request that starts just before
+    # midnight still finds the oldest day's key while it is being handled.
+    TTL_MARGIN_SECONDS: ClassVar[int] = 60 * 60
 
     key: str
-    ttl: int = 60 * 60 * 24 * TTL_DAYS
+    ttl: int = 60 * 60 * 24 * RECENT_DAYS + TTL_MARGIN_SECONDS
 
     @classmethod
     def from_user_and_date(cls, user_id: str, date: datetime.date):

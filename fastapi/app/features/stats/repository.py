@@ -88,7 +88,7 @@ class StatRepository:
     async def fetch_recent_stats(
         self, user_id: str, end_date: datetime.date, days: int
     ) -> dict[datetime.date, QuizResultEntry]:
-        """Fetch stat keys for the recent days (TTL window) via pipeline."""
+        """Fetch stat keys for the recent days (recent window) via pipeline."""
         dates = [end_date - datetime.timedelta(days=i) for i in range(days)]
         async with self.redis.pipeline(transaction=False) as pipe:
             for d in dates:
@@ -129,7 +129,7 @@ class StatRepository:
 
         # Redis recent stats (overwrites DB for same date)
         redis_stats = await self.fetch_recent_stats(
-            user_id, end_date, RedisStatKeys.TTL_DAYS
+            user_id, end_date, RedisStatKeys.RECENT_DAYS
         )
         result_map.update(redis_stats)
 
@@ -255,16 +255,16 @@ class StatRepository:
     async def link_guest_stats(
         self, user_id: str, guest_id: str, today: datetime.date
     ) -> None:
-        """Migrate guest stat keys to user keys for the TTL window.
+        """Migrate guest stat keys to user keys for the recent window.
 
-        For each date in the TTL window:
+        For each date in the recent window:
         - If guest key absent: skip.
         - If user key already exists: delete guest key to prevent future conflicts.
         - Otherwise: rename guest key to user key.
 
         Each per-date migration is atomic via a Lua script to avoid TOCTOU races.
         """
-        for i in range(RedisStatKeys.TTL_DAYS):
+        for i in range(RedisStatKeys.RECENT_DAYS):
             date = today - datetime.timedelta(days=i)
             guest_key = RedisStatKeys.from_guest_and_date(guest_id, date).key
             user_key = RedisStatKeys.from_user_and_date(user_id, date).key

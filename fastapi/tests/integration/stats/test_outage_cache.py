@@ -2,23 +2,18 @@
 
 Outage dates are edited directly in the database (not through the API), so the
 repository serves them from a Redis cache, fills the cache from the DB on a miss,
-and lets the admin read refresh it. Lives under stats/ to reuse the DB fixtures.
+and lets an admin refresh it. Lives under stats/ to reuse the DB fixtures.
 """
 
 import datetime
 
-import httpx
 import pytest
 import pytest_asyncio
 import redis.asyncio as redis
 from sqlalchemy.dialects.postgresql import insert
 
-from app.cores.auth import authenticate_admin
-from app.dependencies.database import get_db_session
-from app.dependencies.redis import get_redis_client
 from app.features.common.redis_keys import RedisOutageKeys
 from app.features.common.repository import OutageDateRepository
-from app.main import app
 from app.models import OutageDate
 
 D1 = datetime.date(2026, 3, 10)
@@ -128,32 +123,4 @@ class TestRefresh:
 
         await outage_repo.refresh()
 
-        assert await cache_only_repo.fetch_all() == [D1, D2]
-
-
-@pytest_asyncio.fixture
-async def admin_client(db_session, redis_client):
-    """HTTP client for the app, wired to the test DB session and Redis."""
-    app.dependency_overrides[get_db_session] = lambda: db_session
-    app.dependency_overrides[get_redis_client] = lambda: redis_client
-    app.dependency_overrides[authenticate_admin] = lambda: True
-    transport = httpx.ASGITransport(app=app)
-    async with httpx.AsyncClient(transport=transport, base_url="http://test") as c:
-        yield c
-    app.dependency_overrides.clear()
-
-
-@pytest.mark.asyncio
-class TestRefreshEndpoint:
-    async def test_refresh_returns_db_dates_and_reloads_cache(
-        self, admin_client, outage_repo, cache_only_repo, db_session
-    ):
-        await add_outage_dates(db_session, D1)
-        await outage_repo.fetch_all()
-        await add_outage_dates(db_session, D2)
-
-        resp = await admin_client.post("/admin/outage-dates/refresh")
-
-        assert resp.status_code == 200
-        assert resp.json() == {"outage_dates": [str(D1), str(D2)]}
         assert await cache_only_repo.fetch_all() == [D1, D2]

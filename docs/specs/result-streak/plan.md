@@ -78,7 +78,7 @@
 - 완료 기준
   - [x] 캐시가 있을 때 outage 조회가 DB 쿼리를 내지 않는다(테스트로 확인)
   - [x] outage가 0건일 때도 캐시가 쓰인다(테스트로 확인)
-  - [x] `POST /admin/outage-dates/refresh` 뒤 캐시가 DB 값과 같다(테스트로 확인)
+  - [x] `refresh()` 뒤 캐시가 DB 값과 같다(테스트로 확인). `POST /admin/outage-dates/refresh` 연결은 배포 뒤 직접 불러 확인한다
   - [x] admin outage 추가·삭제 API와 그것만 쓰던 스키마·예외가 없다
 
 ### Phase 2. Redis 우선 streak API

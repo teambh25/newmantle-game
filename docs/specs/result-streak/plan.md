@@ -21,7 +21,7 @@
   - 전체 데이터는 2026-04-12부터 24,818행, 사용자 4,111명이다. `outage_dates`는 0건이다
   - 그래서 Redis 최근 7일만으로 약 95%의 호출이 끝난다
 - 참고할 기존 패턴
-  - streak 규칙은 `calc_current_streak`을 따른다. outage 날짜는 건너뛰고 세지 않는다. outage 날의 성공도 세지 않는다. 오늘이 FAIL(아직 못 맞춤)이거나 기록이 없으면 어제부터 센다. 오늘 GIVEUP이면 0이다(Dec-21, 지금 코드는 어제부터 세며 Phase 2에서 고친다)
+  - streak 규칙은 `calc_current_streak`을 따른다. outage 날짜는 건너뛰고 세지 않는다. outage 날의 성공도 세지 않는다. 오늘이 FAIL(아직 못 맞춤)이거나 기록이 없으면 어제부터 센다. 오늘 GIVEUP이면 0이다(Dec-21)
   - Redis 최근 기록은 `StatRepository.fetch_recent_stats`가 pipeline으로 한 번에 읽는다
 
 ## 2. Scope
@@ -48,7 +48,7 @@
 ## 3. Plan
 
 ### Phase 0. 남은 설계 결정
-- 진행: [ ] 대기
+- 진행: [x] 완료 (2026-12-06)
 - 정할 것
   - [x] outage 캐시 위치와 형태: Redis, 전체 목록 문자열 하나 (2026-12-06, Dec-9, Dec-10)
   - [x] outage 수정 경로와 캐시 맞추기: Supabase UI에서 고치고 admin 조회로 다시 채운다 (2026-12-06, Dec-11, Dec-12)
@@ -65,7 +65,10 @@
   - [x] `GET /v2/stats`도 끝 날짜를 서버의 오늘로 정하고 `start_date`만 받는다 (2026-12-06, Dec-24. Dec-23을 대체)
   - [x] 자정 경계 틈: 사용자 통계 키 TTL을 범위(7일)보다 조금 길게 둔다 (2026-12-06, Dec-25)
   - [x] 사용자 통계 키 TTL 여유 시간: 1시간, TTL 7일 + 1시간 (2026-12-06, Dec-25)
-  - TODO: streak API 경로, 응답 형식, 오류 응답
+  - [x] streak API 경로: `GET /v2/stats/streak` (2026-12-06, Dec-26)
+  - [x] streak API 응답: `current_streak` 하나 (2026-12-06, Dec-27)
+  - [x] streak API 의존성 실패: 전역 핸들러의 500, 인증 실패는 401 (2026-12-06, Dec-28)
+  - [x] DB 대체 경로에서 DB 실패: Redis 값을 주지 않고 오류 (2026-12-06, Dec-29)
 - 완료 기준: TODO 항목이 각각 decisions.md에 Dec로 기록되어 있다
 
 ### Phase 1. outage Redis 캐싱
@@ -83,7 +86,9 @@
 - 목표: 로그인 사용자의 현재 streak을 Redis 최근 7일과 outage 캐시로 계산한다. 7일 범위의 가장 오래된 날까지 이어졌을 때만 DB 전체 기록을 읽는다
 - 완료 기준
   - [x] 기준일 GIVEUP 규칙이 `calc_current_streak`에 반영되어 `test_end_date_is_giveup_resets_streak`가 통과한다 (2026-12-06, Dec-21)
-  - 기준일을 받지 않고 서버의 오늘(KST)로 계산한다 (Dec-22)
+  - `GET /v2/stats/streak`이 `current_streak` 하나를 돌려준다. 기준일을 받지 않고 서버의 오늘(KST)로 계산한다 (Dec-22, Dec-26, Dec-27)
+  - 토큰이 없으면 401이다. DB 대체 경로에서 DB가 실패하면 Redis로 센 값을 주지 않고 오류가 난다(테스트로 확인) (Dec-28, Dec-29)
+  - 7일 범위 끝까지 이어진 경우(기준일부터 T-6까지 연속, 기준일 없이 T-1부터 T-6까지 연속, T-6이 outage)에 DB를 읽어 맞는 값을 준다(테스트로 확인) (Dec-6)
   - 같은 데이터에서 `GET /v2/stats`의 `current_streak`과 값이 같다(테스트로 확인)
   - [x] `GET /v2/stats`가 `end_date`를 받지 않고 서버의 오늘을 끝 날짜로 쓴다. `end_date`를 보내도 오류 없이 무시된다 (2026-12-06, Dec-24. 서비스 단위 테스트로 확인, 무시되는 것은 TestClient로 한 번 확인)
   - [x] 사용자 통계 키 TTL이 Redis 우선 범위(7일)보다 길고, 범위를 정하는 값과 분리되어 있다 (2026-12-06, Dec-25. `RedisStatKeys.RECENT_DAYS`와 `ttl` = 7일 + 1시간)

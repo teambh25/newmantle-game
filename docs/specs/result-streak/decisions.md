@@ -315,3 +315,54 @@
 근거 — 2026-12-06 사용자가 제안. 범위(7일)는 그대로 두고 키가 범위보다 확실히 오래 남게 하면 경계 문제가 없어진다. B는 DB로 가는 비율이 늘어난다. 지금 `RedisStatKeys.TTL_DAYS` 하나가 키 TTL과 최근 기록을 읽는 범위(`fetch_recent_stats`, 게스트 연결)에 같이 쓰이므로, 둘을 나눠 TTL만 늘려야 한다. TTL_DAYS를 그대로 키우면 범위도 같이 늘어 같은 문제가 한 칸 옮겨갈 뿐이다. 키가 하루 정도 더 남아도 사용자 통계 키는 하루 약 1,000개라 메모리 영향은 작다. 여유 시간은 1시간으로 둔다(2026-12-06 사용자 결정, TTL 7일 + 1시간). 막으려는 것은 요청 처리 중 자정을 넘기는 수 ms의 틈이라 1시간이면 충분하다. 배포 전에 이미 있던 키는 예전 TTL대로 만료되므로, 배포 뒤 7일 동안은 이 틈이 남는다
 영향 — `RedisStatKeys`, 기록 Lua 스크립트에 넘기는 TTL, 되돌려 넣기 TTL(Dec-20), Phase 2
 상태 — active
+
+### Dec-26. streak API 경로는 `GET /v2/stats/streak`이다
+영향도: significant · 출처: ai-suggested
+
+문제 — 결과 페이지용 streak API를 어느 경로에 둘 것인가
+옵션
+  (A) `GET /v2/stats/streak`
+  (B) `GET /v2/users/me/streak`
+  (C) `GET /v3/stats/streak`
+선택 — A
+근거 — 2026-12-06 사용자가 선택. 기존 stats 라우터와 로그인 인증(`get_current_user`)을 그대로 쓴다. 기존 `/v2/stats/{user_type}/{subject_id}/{date}`와 세그먼트 수가 달라 경로가 겹치지 않는다. B는 users 라우터를 새로 만들어야 하고 stats 기능이 두 곳으로 나뉜다. C는 아직 없는 v3를 이 API 하나 때문에 여는 것이고, `/v2/stats`는 v2 안에서 고치기로 이미 정했다(Dec-24). 요청 파라미터는 없다(Dec-22)
+영향 — stats 라우터, 프론트 결과 페이지, Phase 2
+상태 — active
+
+### Dec-27. streak API 응답은 `current_streak` 하나만 담는다
+영향도: local · 출처: ai-suggested
+
+문제 — streak API 응답에 무엇을 담을 것인가
+옵션
+  (A) `current_streak`만
+  (B) `current_streak`과 기준일
+  (C) `max_streak`도 포함
+선택 — A
+근거 — 2026-12-06 사용자가 선택. 결과 페이지에 필요한 값은 이것뿐이다. 기준일은 지금 프론트에서 쓸 곳이 없고, 필드를 나중에 더해도 하위 호환이 유지되므로 필요해질 때 넣는다. C는 최대값을 구하려면 매번 DB 전체를 읽어야 해 Redis 우선(Dec-5)과 맞지 않는다
+영향 — stats 응답 스키마, 프론트 결과 페이지
+상태 — active
+
+### Dec-28. streak API의 의존성 실패는 전역 핸들러에 맡겨 500으로 응답한다
+영향도: local · 출처: ai-suggested
+
+문제 — Redis 실패, outage 캐시가 없는데 DB도 실패(Dec-14), DB 대체 경로에서 DB 실패일 때 어떻게 응답할 것인가
+옵션
+  (A) 따로 잡지 않고 전역 핸들러에 맡겨 500
+  (B) 전용 예외를 만들어 503
+  (C) 200에 `current_streak: null`
+선택 — A
+근거 — 2026-12-06 사용자가 선택. 프론트는 오류 종류와 상관없이 streak만 숨긴다(Dec-2). 그래서 상태 코드를 나눠 얻는 것은 로그 구분뿐인데, 전역 핸들러가 이미 경로와 스택트레이스를 error로 남긴다. `GET /v2/stats`와도 동작이 같다. 일시적 장애 빈도를 따로 보고 싶어지면 그때 B로 바꾼다. C는 장애가 정상 응답에 묻혀 모니터링에 잡히지 않는다. 인증 실패와 게스트(Bearer 토큰 없음)는 기존 `get_current_user`대로 401이다
+영향 — stats 라우터, 프론트 오류 처리(숨기기)
+상태 — active
+
+### Dec-29. DB 대체 경로에서 DB만 실패해도 Redis로 센 값을 주지 않고 오류를 낸다
+영향도: local · 출처: ai-suggested
+
+문제 — streak이 7일 범위 끝까지 이어져 DB를 읽어야 하는데 DB가 실패하면, Redis로 센 값(6~7)이라도 줄 것인가
+옵션
+  (A) 다른 의존성 실패와 같이 오류를 낸다(Dec-28)
+  (B) Redis로 센 값을 그대로 준다
+선택 — A
+근거 — 2026-12-06 사용자가 선택. B는 실제보다 작은 값을 맞는 값처럼 보여 주고, streak이 긴 사용자일수록 차이가 커서 신뢰를 더 잃는다. 틀린 값보다 안 보여 주는 쪽을 택한 Dec-14와 같은 원칙이다. 이 경우는 streak이 긴 사용자에게 Supabase 장애가 겹칠 때만 생긴다
+영향 — streak 서비스, Phase 2
+상태 — active

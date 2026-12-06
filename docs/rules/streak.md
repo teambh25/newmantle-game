@@ -68,4 +68,5 @@
 - 최근 7일(오늘 포함) 기록은 Redis에 있다. 키 만료 시간(7일 + 1시간)은 그날 첫 기록 때 정하고, SUCCESS·GIVEUP이 되면 그때부터 다시 잡는다. 오답·힌트를 더 해도 늘어나지 않는다
 - 매일 17:30 KST에 Redis의 최근 7일 기록을 DB(`user_quiz_results`)로 옮긴다(flush)
 - 지금 통계 API는 DB 전체 기록에 Redis 최근 7일을 덮어써서 계산한다. 같은 날짜는 Redis가 우선한다
-- Redis만 읽어 streak을 계산하는 결과 페이지용 API와 outage 캐시는 `result-streak` 작업에서 진행 중이다. 계산 규칙은 이 문서와 같다
+- outage 날짜는 Redis 캐시(`outage:dates`, 6시간)에서 읽고, 없으면 DB에서 읽어 채운다. Supabase UI로 outage를 고친 뒤 admin outage 캐시 갱신 API(`POST /admin/outage-dates/refresh`)를 한 번 부르면 바로 반영된다
+- Redis만 읽어 streak을 계산하는 결과 페이지용 API는 `result-streak` 작업에서 진행 중이다. 계산 규칙은 이 문서와 같다

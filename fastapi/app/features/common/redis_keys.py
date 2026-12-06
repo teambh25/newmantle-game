@@ -67,6 +67,14 @@ class RedisQuizData:
         return word, float(score)
 
 
+class RedisOutageKeys:
+    # Whole outage date list as one JSON string. Outage dates are edited
+    # directly in the DB, so the TTL bounds how long a stale list can live
+    # when nobody refreshes the cache after an edit.
+    KEY: ClassVar[str] = "outage:dates"
+    TTL_SECONDS: ClassVar[int] = 6 * 60 * 60
+
+
 @dataclass(frozen=True)
 class RedisStatKeys:
     # Days of recent records read from Redis (today included). Reads treat a

@@ -28,7 +28,7 @@ Oracle Cloud 인스턴스가 사라졌을 때(무료 플랜이라 예고 없이 
    - TODO: Airflow 퀴즈 등록 DAG를 특정 날짜로 다시 실행하는 방법
 5. outage 날짜 등록
    - 기록을 잃었거나 서비스가 멈춘 날짜를 Supabase UI에서 `outage_dates` 테이블에 넣는다
-   - admin outage 조회 API(`GET /admin/outage-dates`)를 한 번 불러 캐시를 다시 채운다. 응답 목록에 넣은 날짜가 있는지 확인한다
+   - admin outage 캐시 갱신 API(`POST /admin/outage-dates/refresh`)를 한 번 불러 캐시를 다시 채운다. 응답 목록에 넣은 날짜가 있는지 확인한다
 6. 사용자 통계 되돌려 넣기
    - DB의 최근 7일 기록을 Redis로 되돌려 넣는 admin API를 부른다. Redis 우선 streak 계산이 DB에 남은 기록을 "안 푼 날"로 보지 않게 하기 위해서다. 이미 Redis에 있는 키는 바꾸지 않으므로 여러 번 불러도 된다
    - TODO: API 경로(`result-streak` 작업에서 정한다)

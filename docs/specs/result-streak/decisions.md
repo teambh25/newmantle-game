@@ -152,7 +152,7 @@
 선택 — B
 근거 — 2026-12-06 사용자가 선택. 새 엔드포인트 없이 이미 있는 admin 조회를 쓴다. 반복해서 불러도 결과가 같고, 응답으로 현재 목록을 바로 확인할 수 있다. A는 TTL만큼 늦다. D는 서버 SSH 접속과 Redis 컨테이너 안 실행이 필요하고, 인스턴스가 사라지면 스크립트도 되살려야 한다. C는 `pg_net` 같은 Supabase 기능을 새로 켜야 해, 메모리가 부족한 Nano 인스턴스에서 확인이 필요한 변경이라 이 문제에 비해 무겁다. 부르는 것을 잊으면 TTL이 지난 뒤 맞춰진다
 영향 — admin `GET /outage-dates`, Phase 1
-상태 — active
+상태 — superseded by Dec-30
 
 ### Dec-13. outage 캐시 TTL은 6시간으로 둔다
 영향도: local · 출처: ai-suggested
@@ -365,4 +365,17 @@
 선택 — A
 근거 — 2026-12-06 사용자가 선택. B는 실제보다 작은 값을 맞는 값처럼 보여 주고, streak이 긴 사용자일수록 차이가 커서 신뢰를 더 잃는다. 틀린 값보다 안 보여 주는 쪽을 택한 Dec-14와 같은 원칙이다. 이 경우는 streak이 긴 사용자에게 Supabase 장애가 겹칠 때만 생긴다
 영향 — streak 서비스, Phase 2
+상태 — active
+
+### Dec-30. outage 캐시 다시 채우기는 `POST /admin/outage-dates/refresh`로 한다
+영향도: local · 출처: user
+
+문제 — 캐시를 다시 채우는 admin API를 조회(GET)로 둘 것인가, 이름은 무엇으로 할 것인가
+옵션
+  (A) `GET /admin/outage-dates` 그대로 둔다(Dec-12)
+  (B) `POST /admin/outage-dates/sync`
+  (C) `POST /admin/outage-dates/refresh`
+선택 — C
+근거 — 2026-12-07 사용자가 제기하고 선택. 이 API는 Redis 캐시를 덮어써 서버 상태를 바꾸므로, 조회만 한다는 약속인 GET과 맞지 않는다. 단순 조회만 하는 API는 따로 둘 이유가 없어 GET은 없앤다. sync는 양쪽을 맞추는 뜻이라 Redis → DB 방향인 flush와 헷갈릴 수 있고, refresh는 원본(DB)으로 캐시를 다시 채운다는 뜻과 저장소의 `refresh()` 이름에 맞는다. 응답은 DB에서 읽은 목록이라 넣은 날짜를 바로 확인할 수 있다. 캐시 쓰기만 실패하면 요청은 성공으로 두고 다시 시도하지 않는다. Redis가 끊긴 직후라 바로 다시 해도 실패하기 쉽고, 다음 outage 조회가 캐시가 비어 있으면 DB를 읽어 다시 쓰므로 저절로 다시 시도된다
+영향 — admin `GET /outage-dates` 삭제, `POST /outage-dates/refresh` 추가, 인스턴스 복구 절차, Phase 1
 상태 — active

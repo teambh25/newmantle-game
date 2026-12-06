@@ -30,7 +30,7 @@
   - streak을 Redis 최근 7일로 먼저 계산하고, 7일 내내 이어졌을 때만 DB를 읽는 경로 (Dec-5, Dec-6)
   - `outage_dates`의 Redis 캐싱. 전체 목록을 문자열 하나로 둔다 (Dec-7, Dec-9, Dec-10)
   - admin outage 추가·삭제 API 삭제. outage는 Supabase UI에서 고친다 (Dec-11)
-  - admin outage 조회 API가 DB를 읽어 캐시를 다시 채우게 바꾼다 (Dec-12)
+  - admin outage 조회 API를 `POST /admin/outage-dates/refresh`로 바꿔 DB를 읽어 캐시를 다시 채운다 (Dec-12, Dec-30)
   - `GET /v2/stats`도 outage를 캐시에서 읽는다. 응답 형식은 그대로다 (Dec-16)
   - `GET /v2/stats`의 끝 날짜를 서버의 오늘로 정한다. `end_date` 파라미터를 없앤다 (Dec-24)
   - 기준일 GIVEUP이면 `current_streak` 0 (Dec-21)
@@ -51,7 +51,7 @@
 - 진행: [x] 완료 (2026-12-06)
 - 정할 것
   - [x] outage 캐시 위치와 형태: Redis, 전체 목록 문자열 하나 (2026-12-06, Dec-9, Dec-10)
-  - [x] outage 수정 경로와 캐시 맞추기: Supabase UI에서 고치고 admin 조회로 다시 채운다 (2026-12-06, Dec-11, Dec-12)
+  - [x] outage 수정 경로와 캐시 맞추기: Supabase UI에서 고치고 `POST /admin/outage-dates/refresh`로 다시 채운다 (2026-12-07, Dec-11, Dec-30. Dec-12를 대체)
   - [x] outage 캐시 TTL: 6시간 (2026-12-06, Dec-13)
   - [x] outage 캐시가 없고 DB도 실패할 때: 오류를 내고 streak을 주지 않는다 (2026-12-06, Dec-14)
   - [x] outage 캐시 코드 위치: `OutageDateRepository` 안 (2026-12-06, Dec-15)
@@ -72,14 +72,14 @@
 - 완료 기준: TODO 항목이 각각 decisions.md에 Dec로 기록되어 있다
 
 ### Phase 1. outage Redis 캐싱
-- 진행: [~] 진행 중 — 테스트 작성(`tests/integration/stats/test_outage_cache.py`), 구현 전 (2026-12-06)
+- 진행: [x] 완료 (2026-12-06). 캐시 키 `outage:dates`, Redis 실패 시 DB로 바로 읽는다
 - 범위: `OutageDateRepository`를 쓰는 `GET /v2/stats`, admin 조회, streak API 모두 캐시를 쓴다 (Dec-15, Dec-16)
 - 목표: outage 날짜를 읽을 때 DB를 거치지 않는다. Supabase UI로 고친 뒤 admin 조회를 한 번 부르면 다음 조회부터 반영된다
 - 완료 기준
-  - 캐시가 있을 때 outage 조회가 DB 쿼리를 내지 않는다(테스트로 확인)
-  - outage가 0건일 때도 캐시가 쓰인다(테스트로 확인)
-  - admin 조회 뒤 캐시가 DB 값과 같다(테스트로 확인)
-  - admin outage 추가·삭제 API와 그것만 쓰던 스키마·예외가 없다
+  - [x] 캐시가 있을 때 outage 조회가 DB 쿼리를 내지 않는다(테스트로 확인)
+  - [x] outage가 0건일 때도 캐시가 쓰인다(테스트로 확인)
+  - [x] `POST /admin/outage-dates/refresh` 뒤 캐시가 DB 값과 같다(테스트로 확인)
+  - [x] admin outage 추가·삭제 API와 그것만 쓰던 스키마·예외가 없다
 
 ### Phase 2. Redis 우선 streak API
 - 진행: [ ] 대기

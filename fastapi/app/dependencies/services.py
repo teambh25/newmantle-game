@@ -23,8 +23,9 @@ from app.features.stats.service import StatService
 
 def get_outage_repo(
     session: AsyncSession = Depends(get_db_session),
+    redis_client: redis.Redis = Depends(get_redis_client),
 ) -> OutageDateRepository:
-    return OutageDateRepository(session)
+    return OutageDateRepository(session, redis_client)
 
 
 def get_admin_repo(redis_client: redis.Redis = Depends(get_redis_client)):

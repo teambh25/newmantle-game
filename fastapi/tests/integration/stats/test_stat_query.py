@@ -12,7 +12,7 @@ from sqlalchemy.dialects.postgresql import insert
 from app.features.common.redis_keys import RedisStatKeys
 from app.features.stats.dto import QuizResultEntry
 from app.models import UserQuizResult
-from tests.integration.stats.conftest import cleanup_user_stat_keys, seed_auth_users
+from tests.integration.helpers import cleanup_user_stat_keys, seed_auth_users
 
 TEST_USER_A = "00000000-0000-0000-0000-00000000000a"
 TEST_DATE = datetime.date(2026, 3, 12)

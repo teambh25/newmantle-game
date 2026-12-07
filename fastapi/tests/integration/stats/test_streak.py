@@ -15,7 +15,7 @@ from app.features.common.redis_keys import RedisOutageKeys, RedisStatKeys
 from app.features.common.repository import OutageDateRepository
 from app.features.stats.service import StatService
 from app.models import OutageDate, UserQuizResult
-from tests.integration.stats.conftest import cleanup_user_stat_keys, seed_auth_users
+from tests.integration.helpers import cleanup_user_stat_keys, seed_auth_users
 
 USER = "00000000-0000-0000-0000-0000000000c1"
 TODAY = datetime.date(2026, 3, 20)

@@ -12,7 +12,7 @@ from sqlalchemy import select, text
 from app.features.common.redis_keys import RedisStatKeys
 from app.features.stats.dto import FlushResult
 from app.models import UserQuizResult
-from tests.integration.stats.conftest import (
+from tests.integration.helpers import (
     cleanup_guest_stat_keys,
     cleanup_user_stat_keys,
     seed_auth_users,

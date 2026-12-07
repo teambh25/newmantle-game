@@ -6,7 +6,7 @@ import pytest
 import pytest_asyncio
 
 from app.features.common.redis_keys import RedisStatKeys
-from tests.integration.stats.conftest import (
+from tests.integration.helpers import (
     cleanup_guest_stat_keys,
     cleanup_user_stat_keys,
 )

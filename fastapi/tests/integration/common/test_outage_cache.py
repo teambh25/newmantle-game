@@ -2,7 +2,7 @@
 
 Outage dates are edited directly in the database (not through the API), so the
 repository serves them from a Redis cache, fills the cache from the DB on a miss,
-and lets an admin refresh it. Lives under stats/ to reuse the DB fixtures.
+and lets an admin refresh it.
 """
 
 import datetime

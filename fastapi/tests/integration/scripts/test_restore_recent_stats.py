@@ -15,10 +15,11 @@ from sqlalchemy.dialects.postgresql import insert
 
 from app.features.common.redis_keys import RedisOutageKeys, RedisStatKeys
 from app.features.common.repository import OutageDateRepository
+from app.features.stats.repository import StatRepository
 from app.features.stats.service import StatService
 from app.models import UserQuizResult
 from scripts.restore_recent_stats import restore_recent_stats
-from tests.integration.stats.conftest import cleanup_user_stat_keys, seed_auth_users
+from tests.integration.helpers import cleanup_user_stat_keys, seed_auth_users
 
 USER_A = "00000000-0000-0000-0000-0000000000d1"
 USER_B = "00000000-0000-0000-0000-0000000000d2"
@@ -127,17 +128,16 @@ class TestRestoreRecentStats:
 
 @pytest.mark.asyncio
 class TestStreakAfterRestore:
-    async def test_streak_is_back_after_redis_loss(
-        self, repo, db_session, redis_client
-    ):
+    async def test_streak_is_back_after_redis_loss(self, db_session, redis_client):
         # Flushed history up to yesterday; Redis was lost and is empty
         for n in range(1, 10):
             await write_db(db_session, USER_A, days_ago(n), "SUCCESS")
         await write_db(db_session, USER_A, days_ago(10), "FAIL")
-        outage_repo = OutageDateRepository(
-            session=db_session, redis_client=redis_client
+        service = StatService(
+            StatRepository(session=db_session, redis_client=redis_client),
+            OutageDateRepository(session=db_session, redis_client=redis_client),
+            TODAY,
         )
-        service = StatService(repo, outage_repo, TODAY)
         assert await service.get_current_streak(USER_A) == 0  # broken before restore
 
         await restore_recent_stats(db_session, redis_client, TODAY)

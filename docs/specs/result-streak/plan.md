@@ -99,8 +99,14 @@
 
 ### Phase 3. 배포 뒤 확인
 - 진행: [ ] 대기
-- 목표: 배포 전과 비교해 DB 쿼리 호출 수가 어떻게 바뀌었는지 기록한다. 통과 기준은 두지 않는다
+- 목표: 자동 테스트로 확인하지 않은 연결 부분(라우터, 운영 설정, 운영 DB 스키마)을 운영에서 직접 확인하고, 배포 전과 비교해 DB 쿼리 호출 수가 어떻게 바뀌었는지 기록한다. 호출 수에는 통과 기준을 두지 않는다
 - 완료 기준
+  - `POST /admin/outage-dates/refresh`가 200과 `{"outage_dates": []}`를 준다(현재 outage 0건) (Dec-30)
+  - 로그인 토큰으로 `GET /v2/stats/streak`이 200과 `{"current_streak": N}`을 주고, 같은 사용자의 통계 페이지 streak과 같다. 토큰 없이 부르면 401이다 (Dec-26, Dec-28)
+  - 사용자가 적은 시간에 `sudo docker-compose exec fastapi python -m scripts.restore_recent_stats`를 실행해 `written: 0`이고 마지막 줄 두 숫자가 같다 (Dec-34)
+    - 운영 컨테이너 실행, 운영 `.env`·Supabase 연결, 운영 DB 스키마를 확인하는 것이다. 이미 있는 키는 바꾸지 않으므로 운영에서 돌려도 기록을 덮어쓰지 않는다
+    - `written`이 0보다 크면 해는 없지만(없던 날에 DB 값을 넣을 뿐) "Redis 범위 안의 기록은 빠지지 않는다"는 전제가 깨진 것이므로 원인을 본다
+    - 최근 7일 기록을 한 번에 메모리에 올리고 `quiz_date` 범위로 DB를 조회하므로 한산한 시간에 돌린다
   - 배포 전후 `pg_stat_statements`의 하루 호출 수(`user_quiz_results` 조회, `outage_dates` 조회)를 이 문서에 적었다
   - 결과를 보고 30일 범위 조회가 필요한지 판단했다 (Dec-6)
 

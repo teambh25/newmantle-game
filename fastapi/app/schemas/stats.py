@@ -30,6 +30,10 @@ class StatOverviewResp(BaseModel):
     summary: StatSummary
 
 
+class StatStreakResp(BaseModel):
+    current_streak: int
+
+
 class UserType(StrEnum):
     USER = "user"
     GUEST = "guest"

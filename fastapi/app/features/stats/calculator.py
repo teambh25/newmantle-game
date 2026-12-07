@@ -1,3 +1,4 @@
+import dataclasses
 import datetime
 
 from app.features.stats.dto import ResultMap
@@ -15,11 +16,18 @@ def to_calendar_status(status: str, hint_count: int, is_outage: bool) -> Calenda
     return CalendarStatus.FAIL
 
 
+@dataclasses.dataclass(frozen=True)
+class CurrentStreak:
+    count: int
+    # The non-outage day that ended the chain: FAIL, GIVEUP or no record
+    broken_on: datetime.date
+
+
 def calc_current_streak(
     result_map: ResultMap,
     outage_dates: set[datetime.date],
     end_date: datetime.date,
-) -> int:
+) -> CurrentStreak:
     """Count consecutive SUCCESS days backwards from end_date.
 
     end_date may still be in progress, so FAIL (not solved yet) or no record
@@ -32,7 +40,7 @@ def calc_current_streak(
         and end_entry
         and end_entry.status == UserQuizStatus.GIVEUP.value
     ):
-        return 0
+        return CurrentStreak(count=0, broken_on=end_date)
 
     current = end_date
     if not end_entry or end_entry.status != UserQuizStatus.SUCCESS.value:
@@ -49,7 +57,7 @@ def calc_current_streak(
             current -= datetime.timedelta(days=1)
         else:
             break
-    return streak
+    return CurrentStreak(count=streak, broken_on=current)
 
 
 def calc_max_streak(

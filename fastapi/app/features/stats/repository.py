@@ -13,7 +13,12 @@ from app.features.common.redis_scripts import (
     RECORD_GUESS_SCRIPT,
     RECORD_HINT_SCRIPT,
 )
-from app.features.stats.dto import FlushResult, QuizResultEntry, ResultMap
+from app.features.stats.dto import (
+    FlushResult,
+    QuizResultEntry,
+    RecentResults,
+    ResultMap,
+)
 from app.models import UserQuizResult
 
 
@@ -85,10 +90,14 @@ class StatRepository:
             hint_count=int(data.get("hints", 0)),
         )
 
-    async def fetch_recent_stats(
-        self, user_id: str, end_date: datetime.date, days: int
-    ) -> dict[datetime.date, QuizResultEntry]:
-        """Fetch stat keys for the recent days (recent window) via pipeline."""
+    async def fetch_recent_results(
+        self, user_id: str, end_date: datetime.date
+    ) -> RecentResults:
+        """Fetch the recent window from Redis via pipeline.
+
+        Keys outlive the window, so a missing key inside it means "not played".
+        """
+        days = RedisStatKeys.RECENT_DAYS
         dates = [end_date - datetime.timedelta(days=i) for i in range(days)]
         async with self.redis.pipeline(transaction=False) as pipe:
             for d in dates:
@@ -105,7 +114,7 @@ class StatRepository:
                 guess_count=int(data.get("guesses", 0)),
                 hint_count=int(data.get("hints", 0)),
             )
-        return results
+        return RecentResults(results=results, start_date=dates[-1])
 
     # --- DB: query ---
 
@@ -113,6 +122,17 @@ class StatRepository:
         self, user_id: str, end_date: datetime.date
     ) -> ResultMap:
         """Fetch all records from DB + Redis merged. Redis takes priority for same date."""
+        recent = await self.fetch_recent_results(user_id, end_date)
+        return await self.fetch_full_results(user_id, recent)
+
+    async def fetch_full_results(
+        self, user_id: str, recent: RecentResults
+    ) -> ResultMap:
+        """Complete already-read recent records with the full DB history.
+
+        The DB lags behind Redis until the next flush, so recent records take
+        priority for the same date.
+        """
         stmt = (
             select(UserQuizResult)
             .where(UserQuizResult.user_id == user_id)
@@ -127,12 +147,7 @@ class StatRepository:
                 hint_count=r.hint_count,
             )
 
-        # Redis recent stats (overwrites DB for same date)
-        redis_stats = await self.fetch_recent_stats(
-            user_id, end_date, RedisStatKeys.RECENT_DAYS
-        )
-        result_map.update(redis_stats)
-
+        result_map.update(recent.results)
         return result_map
 
     # --- Batch: Redis → DB flush ---

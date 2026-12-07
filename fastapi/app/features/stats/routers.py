@@ -11,6 +11,7 @@ from app.schemas.stats import (
     StatDailyResp,
     StatLinkReq,
     StatOverviewResp,
+    StatStreakResp,
     UserType,
 )
 
@@ -35,6 +36,22 @@ async def get_stats_overview(
         return StatOverviewResp(calendar=calendar, summary=summary)
     except exc.InvalidDateRange as e:
         raise HTTPException(status_code=400, detail=str(e))
+
+
+@stats_router.get(
+    "/streak",
+    status_code=status.HTTP_200_OK,
+    response_model=StatStreakResp,
+)
+async def get_streak(
+    stat_service: StatService = Depends(get_stat_service),
+    user_id: str = Depends(get_current_user),
+):
+    # No date parameter: the streak is counted up to the server's today (KST).
+    # Dependency failures are left to the global handler (500); the client
+    # hides the streak on any error.
+    current_streak = await stat_service.get_current_streak(user_id)
+    return StatStreakResp(current_streak=current_streak)
 
 
 @stats_router.get(

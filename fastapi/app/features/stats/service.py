@@ -88,6 +88,23 @@ class StatService:
 
         return calendar, summary
 
+    async def get_current_streak(self, user_id: str) -> int:
+        # Most streaks break within the recent records, which are cheap to read.
+        # If the chain broke on a day before them, that day's record was never
+        # read, so the break is not real and the full history decides. A failure
+        # there propagates: a count from recent records alone would understate
+        # a long streak and look correct.
+        end_date = self.today
+        recent = await self.stat_repo.fetch_recent_results(user_id, end_date)
+        outage_dates = set(await self.outage_repo.fetch_all())
+
+        streak = calc_current_streak(recent.results, outage_dates, end_date)
+        if streak.broken_on >= recent.start_date:
+            return streak.count
+
+        result_map = await self.stat_repo.fetch_full_results(user_id, recent)
+        return calc_current_streak(result_map, outage_dates, end_date).count
+
     async def get_daily(
         self, subject_id: uuid.UUID, user_type: UserType, quiz_date: datetime.date
     ) -> QuizResultEntry:
@@ -150,7 +167,9 @@ class StatService:
 
         return StatSummary(
             total_success_days=total_success,
-            current_streak=calc_current_streak(result_map, outage_dates, end_date),
+            current_streak=calc_current_streak(
+                result_map, outage_dates, end_date
+            ).count,
             max_streak=calc_max_streak(result_map, outage_dates),
             avg_guess_when_correct=avg_guess,
             avg_hints_when_correct=avg_hints,

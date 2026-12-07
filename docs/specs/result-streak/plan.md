@@ -82,17 +82,17 @@
   - [x] admin outage 추가·삭제 API와 그것만 쓰던 스키마·예외가 없다
 
 ### Phase 2. Redis 우선 streak API
-- 진행: [ ] 대기
+- 진행: [ ] 진행 중 (streak API 완료, 되돌려 넣기 남음)
 - 목표: 로그인 사용자의 현재 streak을 Redis 최근 7일과 outage 캐시로 계산한다. 7일 범위의 가장 오래된 날까지 이어졌을 때만 DB 전체 기록을 읽는다
 - 완료 기준
   - [x] 기준일 GIVEUP 규칙이 `calc_current_streak`에 반영되어 `test_end_date_is_giveup_resets_streak`가 통과한다 (2026-12-06, Dec-21)
-  - `GET /v2/stats/streak`이 `current_streak` 하나를 돌려준다. 기준일을 받지 않고 서버의 오늘(KST)로 계산한다 (Dec-22, Dec-26, Dec-27)
-  - 토큰이 없으면 401이다. DB 대체 경로에서 DB가 실패하면 Redis로 센 값을 주지 않고 오류가 난다(테스트로 확인) (Dec-28, Dec-29)
-  - 7일 범위 끝까지 이어진 경우(기준일부터 T-6까지 연속, 기준일 없이 T-1부터 T-6까지 연속, T-6이 outage)에 DB를 읽어 맞는 값을 준다(테스트로 확인) (Dec-6)
-  - 같은 데이터에서 `GET /v2/stats`의 `current_streak`과 값이 같다(테스트로 확인)
+  - [x] `GET /v2/stats/streak`이 `current_streak` 하나를 돌려준다. 기준일을 받지 않고 서버의 오늘(KST)로 계산한다 (2026-12-07, Dec-22, Dec-26, Dec-27, Dec-31, Dec-32. 라우터 연결은 배포 뒤 직접 불러 확인)
+  - [x] 토큰이 없으면 401이다. DB 대체 경로에서 DB가 실패하면 Redis로 센 값을 주지 않고 오류가 난다(테스트로 확인) (2026-12-07, Dec-28, Dec-29. 401은 기존 `get_current_user` 동작이라 따로 테스트하지 않음)
+  - [x] 7일 범위 끝까지 이어진 경우(기준일부터 T-6까지 연속, 기준일 없이 T-1부터 T-6까지 연속, T-6이 outage)에 DB를 읽어 맞는 값을 준다(테스트로 확인) (2026-12-07, Dec-6. 실제 Redis·DB 통합 테스트로 확인. 끊긴 날 규칙은 계산 단위 테스트, 시작일 비교의 양쪽 경계는 서비스 단위 테스트, 범위 양 끝은 저장소 통합 테스트)
+  - [x] 같은 데이터에서 `GET /v2/stats`의 `current_streak`과 값이 같다(테스트로 확인) (2026-12-07, 실제 Redis·DB 통합 테스트)
   - [x] `GET /v2/stats`가 `end_date`를 받지 않고 서버의 오늘을 끝 날짜로 쓴다. `end_date`를 보내도 오류 없이 무시된다 (2026-12-06, Dec-24. 서비스 단위 테스트로 확인, 무시되는 것은 TestClient로 한 번 확인)
   - [x] 사용자 통계 키 TTL이 Redis 우선 범위(7일)보다 길고, 범위를 정하는 값과 분리되어 있다 (2026-12-06, Dec-25. `RedisStatKeys.RECENT_DAYS`와 `ttl` = 7일 + 1시간)
-  - streak이 7일 범위 안에서 끊기면 DB 쿼리가 0개다(테스트로 확인)
+  - [x] streak이 7일 범위 안에서 끊기면 DB 쿼리가 0개다(테스트로 확인) (2026-12-07, DB 조회가 실패하는 스텁으로도 값을 받는지 확인)
   - 되돌려 넣기를 하면 DB의 최근 7일 기록이 Redis에 생기고, 이미 있던 Redis 키는 바뀌지 않는다(테스트로 확인) (Dec-18)
   - 되돌려 넣기를 두 번 실행해도 결과가 같다(테스트로 확인)
   - `docs/rules/instance-recovery.md`의 되돌려 넣기 단계에 실제 API 경로가 적혀 있다

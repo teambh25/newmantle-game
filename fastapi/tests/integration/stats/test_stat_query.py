@@ -7,10 +7,12 @@ import datetime
 
 import pytest
 import pytest_asyncio
+from sqlalchemy.dialects.postgresql import insert
 
 from app.features.common.redis_keys import RedisStatKeys
 from app.features.stats.dto import QuizResultEntry
-from tests.integration.stats.conftest import cleanup_user_stat_keys
+from app.models import UserQuizResult
+from tests.integration.stats.conftest import cleanup_user_stat_keys, seed_auth_users
 
 TEST_USER_A = "00000000-0000-0000-0000-00000000000a"
 TEST_DATE = datetime.date(2026, 3, 12)
@@ -79,42 +81,75 @@ class TestFetchStat:
         assert result == QuizResultEntry(status="GIVEUP", guess_count=0, hint_count=0)
 
 
-DAYS = 3
-
-SUITE_14_DATES = [
-    TEST_DATE,  # day 0 (within range)
-    TEST_DATE - datetime.timedelta(days=1),  # -1 day (within range)
-    TEST_DATE - datetime.timedelta(days=2),  # -2 days (within range, boundary)
-    TEST_DATE - datetime.timedelta(days=3),  # -3 days (outside range, boundary)
-    TEST_DATE - datetime.timedelta(days=4),  # -4 days (outside range)
+# The recent window covers RECENT_DAYS days ending at TEST_DATE
+WINDOW = [
+    TEST_DATE - datetime.timedelta(days=i) for i in range(RedisStatKeys.RECENT_DAYS)
 ]
+WINDOW_START = WINDOW[-1]
+BEFORE_WINDOW = WINDOW_START - datetime.timedelta(days=1)
+AFTER_WINDOW = TEST_DATE + datetime.timedelta(days=1)
+AROUND_WINDOW = [AFTER_WINDOW, *WINDOW, BEFORE_WINDOW]
 
 
-class TestFetchRecentStats:
+async def write_redis(redis_client, d, status):
+    key = RedisStatKeys.from_user_and_date(TEST_USER_A, d).key
+    await redis_client.hset(key, mapping={"status": status, "guesses": "1"})
+
+
+async def write_db(db_session, d, status):
+    await db_session.execute(
+        insert(UserQuizResult).values(
+            user_id=TEST_USER_A, quiz_date=d, status=status, guess_count=1, hint_count=0
+        )
+    )
+    await db_session.flush()
+
+
+class TestFetchRecentResults:
     @pytest_asyncio.fixture(autouse=True)
     async def cleanup_keys(self, redis_client):
-        await cleanup_user_stat_keys(redis_client, [TEST_USER_A], SUITE_14_DATES)
+        await cleanup_user_stat_keys(redis_client, [TEST_USER_A], AROUND_WINDOW)
         yield
-        await cleanup_user_stat_keys(redis_client, [TEST_USER_A], SUITE_14_DATES)
+        await cleanup_user_stat_keys(redis_client, [TEST_USER_A], AROUND_WINDOW)
 
     @pytest.mark.asyncio
-    async def test_only_queries_within_days_range(self, redis_repo, redis_client):
-        """All 5 dates (day 0 ~ -4) have data, but only day 0 ~ -2 should be returned."""
-        for d in SUITE_14_DATES:
-            key = RedisStatKeys.from_user_and_date(TEST_USER_A, d).key
-            await redis_client.hset(key, mapping={"status": "SUCCESS", "guesses": "1"})
+    async def test_returns_only_the_recent_window(self, redis_repo, redis_client):
+        # Both edges: the start date and end date are in, one day past each is out
+        for d in AROUND_WINDOW:
+            await write_redis(redis_client, d, "SUCCESS")
 
-        result = await redis_repo.fetch_recent_stats(TEST_USER_A, TEST_DATE, days=DAYS)
+        recent = await redis_repo.fetch_recent_results(TEST_USER_A, TEST_DATE)
 
-        assert len(result) == 3
-        assert set(result.keys()) == {
-            SUITE_14_DATES[0],  # day 0
-            SUITE_14_DATES[1],  # -1
-            SUITE_14_DATES[2],  # -2
-        }
+        assert set(recent.results) == set(WINDOW)
+        assert recent.start_date == WINDOW_START
 
     @pytest.mark.asyncio
     async def test_no_records(self, redis_repo):
-        result = await redis_repo.fetch_recent_stats(TEST_USER_A, TEST_DATE, days=DAYS)
+        recent = await redis_repo.fetch_recent_results(TEST_USER_A, TEST_DATE)
 
-        assert result == {}
+        assert recent.results == {}
+        assert recent.start_date == WINDOW_START
+
+
+class TestFetchFullResults:
+    @pytest_asyncio.fixture(autouse=True)
+    async def setup(self, redis_client, db_session):
+        await cleanup_user_stat_keys(redis_client, [TEST_USER_A], WINDOW)
+        await seed_auth_users(db_session, [TEST_USER_A])
+        yield
+        await cleanup_user_stat_keys(redis_client, [TEST_USER_A], WINDOW)
+
+    @pytest.mark.asyncio
+    async def test_redis_overrides_stale_db_row(self, repo, redis_client, db_session):
+        # The DB lags behind Redis until the next flush
+        await write_db(db_session, TEST_DATE, "FAIL")
+        await write_redis(redis_client, TEST_DATE, "SUCCESS")
+        await write_db(db_session, BEFORE_WINDOW, "GIVEUP")
+
+        recent = await repo.fetch_recent_results(TEST_USER_A, TEST_DATE)
+        full = await repo.fetch_full_results(TEST_USER_A, recent)
+
+        assert {d: e.status for d, e in full.items()} == {
+            TEST_DATE: "SUCCESS",
+            BEFORE_WINDOW: "GIVEUP",
+        }

@@ -69,4 +69,4 @@
 - 매일 17:30 KST에 Redis의 최근 7일 기록을 DB(`user_quiz_results`)로 옮긴다(flush)
 - 지금 통계 API는 DB 전체 기록에 Redis 최근 7일을 덮어써서 계산한다. 같은 날짜는 Redis가 우선한다
 - outage 날짜는 Redis 캐시(`outage:dates`, 6시간)에서 읽고, 없으면 DB에서 읽어 채운다. Supabase UI로 outage를 고친 뒤 admin outage 캐시 갱신 API(`POST /admin/outage-dates/refresh`)를 한 번 부르면 바로 반영된다
-- Redis만 읽어 streak을 계산하는 결과 페이지용 API는 `result-streak` 작업에서 진행 중이다. 계산 규칙은 이 문서와 같다
+- 결과 페이지용 `GET /v2/stats/streak`은 Redis 최근 7일과 outage 캐시로 먼저 센다. 7일 범위의 가장 오래된 날(오늘 - 6일)을 지나서도 이어지면 그때만 DB 전체 기록(Redis 덮어쓰기)으로 다시 센다. 그 DB 조회가 실패하면 Redis로 센 값을 주지 않고 오류를 낸다. 계산 규칙은 이 문서와 같다

@@ -4,7 +4,6 @@ from dataclasses import fields
 
 from loguru import logger
 
-import app.exceptions as exc
 import app.schemas as schemas
 from app.features.admin.quiz_builder import QuizBuilder
 from app.features.admin.repository import AdminRepo
@@ -52,13 +51,7 @@ class AdminService:
 
     # --- Outage Dates ---
 
-    async def get_outage_dates(self) -> list[datetime.date]:
-        return await self.outage_repo.fetch_all()
-
-    async def create_outage_date(self, date: datetime.date) -> None:
-        await self.outage_repo.insert(date)
-
-    async def delete_outage_date(self, date: datetime.date) -> None:
-        deleted = await self.outage_repo.delete(date)
-        if not deleted:
-            raise exc.OutageDateNotFound(f"Outage date {date} not found")
+    async def refresh_outage_dates(self) -> list[datetime.date]:
+        # Outage dates are edited directly in the DB, so the cache is reloaded
+        # on demand to make an edit visible before the cache TTL runs out.
+        return await self.outage_repo.refresh()

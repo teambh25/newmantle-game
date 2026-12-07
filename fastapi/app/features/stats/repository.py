@@ -1,7 +1,7 @@
 import datetime
 
 import redis.asyncio as redis
-from sqlalchemy import select
+from sqlalchemy import select, tuple_
 from sqlalchemy.dialects.postgresql import insert
 from sqlalchemy.ext.asyncio import AsyncSession
 
@@ -13,7 +13,12 @@ from app.features.common.redis_scripts import (
     RECORD_GUESS_SCRIPT,
     RECORD_HINT_SCRIPT,
 )
-from app.features.stats.dto import QuizResultEntry, ResultMap
+from app.features.stats.dto import (
+    FlushResult,
+    QuizResultEntry,
+    RecentResults,
+    ResultMap,
+)
 from app.models import UserQuizResult
 
 
@@ -85,10 +90,14 @@ class StatRepository:
             hint_count=int(data.get("hints", 0)),
         )
 
-    async def fetch_recent_stats(
-        self, user_id: str, end_date: datetime.date, days: int
-    ) -> dict[datetime.date, QuizResultEntry]:
-        """Fetch stat keys for the recent days (TTL window) via pipeline."""
+    async def fetch_recent_results(
+        self, user_id: str, end_date: datetime.date
+    ) -> RecentResults:
+        """Fetch the recent window from Redis via pipeline.
+
+        Keys outlive the window, so a missing key inside it means "not played".
+        """
+        days = RedisStatKeys.RECENT_DAYS
         dates = [end_date - datetime.timedelta(days=i) for i in range(days)]
         async with self.redis.pipeline(transaction=False) as pipe:
             for d in dates:
@@ -105,7 +114,7 @@ class StatRepository:
                 guess_count=int(data.get("guesses", 0)),
                 hint_count=int(data.get("hints", 0)),
             )
-        return results
+        return RecentResults(results=results, start_date=dates[-1])
 
     # --- DB: query ---
 
@@ -113,6 +122,17 @@ class StatRepository:
         self, user_id: str, end_date: datetime.date
     ) -> ResultMap:
         """Fetch all records from DB + Redis merged. Redis takes priority for same date."""
+        recent = await self.fetch_recent_results(user_id, end_date)
+        return await self.fetch_full_results(user_id, recent)
+
+    async def fetch_full_results(
+        self, user_id: str, recent: RecentResults
+    ) -> ResultMap:
+        """Complete already-read recent records with the full DB history.
+
+        The DB lags behind Redis until the next flush, so recent records take
+        priority for the same date.
+        """
         stmt = (
             select(UserQuizResult)
             .where(UserQuizResult.user_id == user_id)
@@ -127,23 +147,16 @@ class StatRepository:
                 hint_count=r.hint_count,
             )
 
-        # Redis recent stats (overwrites DB for same date)
-        redis_stats = await self.fetch_recent_stats(
-            user_id, end_date, RedisStatKeys.TTL_DAYS
-        )
-        result_map.update(redis_stats)
-
+        result_map.update(recent.results)
         return result_map
 
     # --- Batch: Redis → DB flush ---
 
-    async def flush_stats(self, quiz_date: datetime.date) -> tuple[int, int]:
+    async def flush_stats(self, quiz_date: datetime.date) -> FlushResult:
         """Scan Redis stats for a date and flush to DB in streaming chunks.
 
         Processes keys in CHUNK_SIZE batches during SCAN iteration
         to avoid loading all keys into memory at once.
-
-        Returns (flushed_count, skipped_count).
         """
         pattern = f"user:*:quiz:{quiz_date}:stat"
 
@@ -151,33 +164,41 @@ class StatRepository:
         keys_chunk: list[str] = []
 
         total_flushed = 0
+        total_written = 0
         total_skipped = 0
 
         async for key in self.redis.scan_iter(match=pattern, count=CHUNK_SIZE):
             keys_chunk.append(key)
 
             if len(keys_chunk) >= CHUNK_SIZE:
-                flushed, skipped = await self._process_and_upsert_chunk(
+                flushed, written, skipped = await self._process_and_upsert_chunk(
                     quiz_date, keys_chunk
                 )
                 total_flushed += flushed
+                total_written += written
                 total_skipped += skipped
                 keys_chunk.clear()
 
         # Flush remaining keys
         if keys_chunk:
-            flushed, skipped = await self._process_and_upsert_chunk(
+            flushed, written, skipped = await self._process_and_upsert_chunk(
                 quiz_date, keys_chunk
             )
             total_flushed += flushed
+            total_written += written
             total_skipped += skipped
 
-        return total_flushed, total_skipped
+        return FlushResult(
+            flushed=total_flushed, written=total_written, skipped=total_skipped
+        )
 
     async def _process_and_upsert_chunk(
         self, quiz_date: datetime.date, keys: list[str]
-    ) -> tuple[int, int]:
-        """Fetch hash data for keys via pipeline, parse into DB rows, and upsert."""
+    ) -> tuple[int, int, int]:
+        """Fetch hash data for keys via pipeline, parse into DB rows, and upsert.
+
+        Returns (flushed, written, skipped).
+        """
         async with self.redis.pipeline(transaction=False) as pipe:
             for key in keys:
                 pipe.hgetall(key)
@@ -206,18 +227,19 @@ class StatRepository:
                 }
             )
 
-        if rows:
-            await self._upsert_results(rows)
+        written = await self._upsert_results(rows) if rows else 0
 
-        return len(rows), skipped
+        return len(rows), written, skipped
 
-    async def _upsert_results(self, results: list[dict]) -> None:
-        """Batch upsert quiz results.
+    async def _upsert_results(self, results: list[dict]) -> int:
+        """Batch upsert quiz results, skipping rows whose values are unchanged.
 
         Each dict: {user_id, quiz_date, status, guess_count, hint_count}
+
+        Returns the number of rows actually inserted or updated.
         """
         if not results:
-            return
+            return 0
         stmt = insert(UserQuizResult).values(results)
         stmt = stmt.on_conflict_do_update(
             index_elements=["user_id", "quiz_date"],
@@ -226,25 +248,38 @@ class StatRepository:
                 "guess_count": stmt.excluded.guess_count,
                 "hint_count": stmt.excluded.hint_count,
             },
+            # Rewriting identical values only creates dead tuples and WAL
+            where=tuple_(
+                UserQuizResult.status,
+                UserQuizResult.guess_count,
+                UserQuizResult.hint_count,
+            ).is_distinct_from(
+                tuple_(
+                    stmt.excluded.status,
+                    stmt.excluded.guess_count,
+                    stmt.excluded.hint_count,
+                )
+            ),
         )
-        await self.session.execute(stmt)
+        result = await self.session.execute(stmt)
         await self.session.commit()
+        return result.rowcount
 
     # --- Guest: stat migration ---
 
     async def link_guest_stats(
         self, user_id: str, guest_id: str, today: datetime.date
     ) -> None:
-        """Migrate guest stat keys to user keys for the TTL window.
+        """Migrate guest stat keys to user keys for the recent window.
 
-        For each date in the TTL window:
+        For each date in the recent window:
         - If guest key absent: skip.
         - If user key already exists: delete guest key to prevent future conflicts.
         - Otherwise: rename guest key to user key.
 
         Each per-date migration is atomic via a Lua script to avoid TOCTOU races.
         """
-        for i in range(RedisStatKeys.TTL_DAYS):
+        for i in range(RedisStatKeys.RECENT_DAYS):
             date = today - datetime.timedelta(days=i)
             guest_key = RedisStatKeys.from_guest_and_date(guest_id, date).key
             user_key = RedisStatKeys.from_user_and_date(user_id, date).key

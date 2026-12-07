@@ -68,46 +68,17 @@ async def delete_answer(
     logger.success(f"date={date}")
 
 
-@admin_router.get(
-    "/outage-dates",
+@admin_router.post(
+    "/outage-dates/refresh",
     status_code=status.HTTP_200_OK,
     response_model=schemas.OutageDateListResp,
 )
-async def get_outage_dates(
+async def refresh_outage_dates(
     admin_service: AdminService = Depends(get_admin_service),
 ):
-    dates = await admin_service.get_outage_dates()
+    dates = await admin_service.refresh_outage_dates()
+    logger.success(f"outage_dates={[str(d) for d in dates]}")
     return schemas.OutageDateListResp(outage_dates=dates)
-
-
-@admin_router.post(
-    "/outage-dates",
-    status_code=status.HTTP_201_CREATED,
-)
-async def create_outage_date(
-    body: schemas.OutageDateRequest,
-    admin_service: AdminService = Depends(get_admin_service),
-):
-    await admin_service.create_outage_date(body.date)
-    logger.success(f"date={body.date}")
-    return {"date": body.date}
-
-
-@admin_router.delete(
-    "/outage-dates/{date}",
-    status_code=status.HTTP_200_OK,
-)
-async def delete_outage_date(
-    date: datetime.date,
-    admin_service: AdminService = Depends(get_admin_service),
-):
-    try:
-        await admin_service.delete_outage_date(date)
-    except exc.OutageDateNotFound as e:
-        logger.error(str(e))
-        raise HTTPException(status_code=404, detail=e.msg)
-    logger.success(f"date={date}")
-    return {"date": date}
 
 
 @admin_router.post(
@@ -119,10 +90,13 @@ async def flush_stats(
     body: schemas.FlushRequest,
     stat_service: StatService = Depends(get_stat_service),
 ):
-    flushed_count, skipped_count = await stat_service.flush_to_db(body.date)
-    logger.success(f"date={body.date} flushed={flushed_count} skipped={skipped_count}")
+    result = await stat_service.flush_to_db(body.date)
+    logger.success(
+        f"date={body.date} flushed={result.flushed} "
+        f"written={result.written} skipped={result.skipped}"
+    )
     return schemas.FlushResponse(
         date=body.date,
-        flushed_count=flushed_count,
-        skipped_count=skipped_count,
+        flushed_count=result.flushed,
+        skipped_count=result.skipped,
     )

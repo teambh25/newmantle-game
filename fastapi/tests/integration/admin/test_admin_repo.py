@@ -46,7 +46,7 @@ def _make_quiz(words_with_scores: dict[str, float]) -> RedisQuizData:
 
 @pytest_asyncio.fixture
 async def admin_repo(redis_client):
-    return AdminRepo(rd=redis_client)
+    return AdminRepo(rd=redis_client, hash_chunk_size=2)
 
 
 @pytest_asyncio.fixture(autouse=True)
@@ -60,6 +60,20 @@ async def cleanup(redis_client):
 
 
 class TestUpsert:
+    @pytest.mark.asyncio
+    async def test_upsert_writes_every_hash_chunk(self, admin_repo, redis_client):
+        """All fields must be published when maps span multiple chunks."""
+        quiz = _make_quiz(
+            {"가나": 0.9, "나다": 0.8, "다라": 0.7, "라마": 0.6, "마바": 0.5}
+        )
+
+        await admin_repo.upsert_quiz(quiz)
+
+        assert await redis_client.hgetall(quiz.keys.scores_key) == quiz.scores_map
+        assert await redis_client.hgetall(quiz.keys.ranking_key) == {
+            str(key): value for key, value in quiz.ranking_map.items()
+        }
+
     @pytest.mark.asyncio
     async def test_shrunk_upsert_drops_removed_words(self, admin_repo, redis_client):
         """Second upsert with fewer words must not leave removed words in scores/ranking."""

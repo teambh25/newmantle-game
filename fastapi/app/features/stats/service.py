@@ -11,7 +11,7 @@ from app.features.stats.calculator import (
     calc_max_streak,
     to_calendar_status,
 )
-from app.features.stats.dto import QuizResultEntry, ResultMap
+from app.features.stats.dto import FlushResult, QuizResultEntry, ResultMap
 from app.features.stats.repository import StatRepository
 from app.models import UserQuizStatus
 from app.schemas.stats import (
@@ -65,20 +65,21 @@ class StatService:
 
     # --- Batch ---
 
-    async def flush_to_db(self, quiz_date: datetime.date) -> tuple[int, int]:
-        """Flush Redis stats for a given date to DB.
-
-        Returns (flushed_count, skipped_count).
-        """
+    async def flush_to_db(self, quiz_date: datetime.date) -> FlushResult:
+        """Flush Redis stats for a given date to DB."""
         return await self.stat_repo.flush_stats(quiz_date)
 
     # --- Query ---
 
     async def get_overview(
-        self, user_id: str, start_date: datetime.date, end_date: datetime.date
+        self, user_id: str, start_date: datetime.date
     ) -> tuple[list[CalendarEntry], StatSummary]:
+        # The range always ends at the server's today (KST). Recent records live
+        # only in Redis with a TTL measured on the server clock, so the recent
+        # window and current_streak must follow server time, not the client's.
+        end_date = self.today
         if start_date > end_date:
-            raise exc.InvalidDateRange("start_date must not be after end_date")
+            raise exc.InvalidDateRange("start_date must not be after today")
         result_map = await self.stat_repo.fetch_all_results(user_id, end_date)
         outage_dates = set(await self.outage_repo.fetch_all())
 
@@ -86,6 +87,23 @@ class StatService:
         summary = self._build_summary(result_map, outage_dates, end_date)
 
         return calendar, summary
+
+    async def get_current_streak(self, user_id: str) -> int:
+        # Most streaks break within the recent records, which are cheap to read.
+        # If the chain broke on a day before them, that day's record was never
+        # read, so the break is not real and the full history decides. A failure
+        # there propagates: a count from recent records alone would understate
+        # a long streak and look correct.
+        end_date = self.today
+        recent = await self.stat_repo.fetch_recent_results(user_id, end_date)
+        outage_dates = set(await self.outage_repo.fetch_all())
+
+        streak = calc_current_streak(recent.results, outage_dates, end_date)
+        if streak.broken_on >= recent.start_date:
+            return streak.count
+
+        result_map = await self.stat_repo.fetch_full_results(user_id, recent)
+        return calc_current_streak(result_map, outage_dates, end_date).count
 
     async def get_daily(
         self, subject_id: uuid.UUID, user_type: UserType, quiz_date: datetime.date
@@ -149,7 +167,9 @@ class StatService:
 
         return StatSummary(
             total_success_days=total_success,
-            current_streak=calc_current_streak(result_map, outage_dates, end_date),
+            current_streak=calc_current_streak(
+                result_map, outage_dates, end_date
+            ).count,
             max_streak=calc_max_streak(result_map, outage_dates),
             avg_guess_when_correct=avg_guess,
             avg_hints_when_correct=avg_hints,

@@ -1,6 +1,6 @@
 # 서버 인스턴스 복구 절차
 
-Oracle Cloud 인스턴스가 사라졌을 때(무료 플랜이라 예고 없이 회수될 수 있다) 게임 서버를 새 인스턴스에 다시 띄우는 순서다.
+Oracle Cloud 인스턴스가 사라졌을 때(무료 플랜이라 예고 없이 회수될 수 있다) 게임 서버를 새 인스턴스에 다시 띄우는 순서다. Redis 데이터만 잃은 경우는 맨 아래를 본다.
 
 ## 무엇을 잃고 무엇이 남나
 - 남는 것 (Supabase): 로그인·닉네임, 마지막 flush까지의 사용자 통계(`user_quiz_results`), outage 날짜
@@ -30,9 +30,16 @@ Oracle Cloud 인스턴스가 사라졌을 때(무료 플랜이라 예고 없이 
    - 기록을 잃었거나 서비스가 멈춘 날짜를 Supabase UI에서 `outage_dates` 테이블에 넣는다
    - admin outage 캐시 갱신 API(`POST /admin/outage-dates/refresh`)를 한 번 불러 캐시를 다시 채운다. 응답 목록에 넣은 날짜가 있는지 확인한다
 6. 사용자 통계 되돌려 넣기
-   - DB의 최근 7일 기록을 Redis로 되돌려 넣는 admin API를 부른다. Redis 우선 streak 계산이 DB에 남은 기록을 "안 푼 날"로 보지 않게 하기 위해서다. 이미 Redis에 있는 키는 바꾸지 않으므로 여러 번 불러도 된다
-   - TODO: API 경로(`result-streak` 작업에서 정한다)
+   - DB의 최근 7일 기록을 Redis로 되돌려 넣는 스크립트를 서버에서 실행한다. Redis 우선 streak 계산이 DB에 남은 기록을 "안 푼 날"로 보지 않게 하기 위해서다. 이미 Redis에 있는 키는 바꾸지 않으므로 여러 번 실행해도 된다
+   - `sudo docker-compose exec fastapi python -m scripts.restore_recent_stats`
+   - 마지막 줄 `in Redis after restore: N / M`의 두 숫자가 같으면 정상이다. 다르면 다시 실행하고, 그래도 다르면 서비스를 열지 말고 원인을 본다
 7. 확인
    - 오늘 퀴즈 추측·힌트·포기가 된다
    - 로그인 사용자로 통계 페이지와 결과 페이지 streak이 유실 전과 맞는지 본다(잃은 날은 outage로 건너뛴다)
    - 다음 17:30 flush가 성공했는지 Airflow에서 본다
+
+## Redis 데이터만 잃었을 때
+인스턴스는 살아 있는데 Redis 데이터만 사라진 경우다(AOF 파일 손상, `redis/data` 삭제, 호환되지 않는 Redis 이미지로 바뀜 등). Redis가 잠깐 죽었다 다시 뜬 것은 AOF로 데이터가 돌아오므로 해당하지 않는다.
+
+- 잃는 것은 위와 같다(퀴즈 전부, 마지막 flush 뒤 사용자 통계, 게스트 통계)
+- 1(손실 범위 확인)을 한 뒤 2~3은 건너뛰고, Redis가 떠 있는 것을 확인하고 4~7을 그대로 한다

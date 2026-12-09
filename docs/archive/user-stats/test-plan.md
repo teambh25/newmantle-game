@@ -1,6 +1,6 @@
 # User Stats Test Plan
 
-`docs/user-stats/impl-plan.md` Phase 3-6 테스트 계획서.
+`docs/archive/user-stats/impl-plan.md` Phase 3-6 테스트 계획서.
 
 ---
 

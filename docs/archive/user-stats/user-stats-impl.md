@@ -1,6 +1,6 @@
 # User Stats Implementation Plan
 
-`docs/user-stats/design.md` 기반 구현 계획서.
+`docs/archive/user-stats/design.md` 기반 구현 계획서.
 
 ---
 
@@ -99,16 +99,16 @@
 
 ### Phase 4: Stats 조회 API
 
-`docs/user-stats/get-stats.md` 참고
+`docs/archive/user-stats/get-stats.md` 참고
 
 ### Phase 5: Outage Date 관리 (Admin)
-`docs/user-stats/outage-dates.md` 참고
+`docs/archive/user-stats/outage-dates.md` 참고
 
 ### Phase 6: Daily Batch (Redis → DB flush)
-`docs/user-stats/daily-batch.md` 참고
+`docs/archive/user-stats/daily-batch.md` 참고
 
 ### Phase 7: 테스트
-`docs/user-stats/test-plan.md` 참고
+`docs/archive/user-stats/test-plan.md` 참고
 
 ## 파일 변경/생성 요약
 

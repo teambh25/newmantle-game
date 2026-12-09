@@ -61,7 +61,7 @@ JWKS 대신 Supabase 프로젝트의 `JWT Secret`을 환경변수로 주입하�
 - [x] `features/game/v2/routers.py` — guess, hint, give-up 엔드포인트에 `get_optional_user` 적용
 - [ ] `.env` — `SUPABASE_JWT_SECRET` 값 설정 필요
 
-> **Note**: 유저 stat 집계/조회 관련 설계는 `docs/user-stats/design.md`를 참고한다.
+> **Note**: 유저 stat 집계/조회 관련 설계는 `docs/archive/user-stats/design.md`를 참고한다.
 
 ## 기존 API 영향도
 

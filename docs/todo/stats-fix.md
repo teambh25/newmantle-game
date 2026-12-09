@@ -17,7 +17,7 @@
   - Redis 10/25~10/31 키는 이미 만료돼 헛조회가 된다.
   - 오늘과 최근 며칠 중 아직 flush 안 된 기록이 summary에서 빠진다.
   - `current_streak`이 10/31 기준으로 계산된다.
-  - 문서(`docs/user-stats/get-stats.md`)는 summary를 "전체 기록 기반"이라 하므로, 보는 달에 따라 summary가 달라지면 의도와 어긋난다.
+  - 문서(`docs/archive/user-stats/get-stats.md`)는 summary를 "전체 기록 기반"이라 하므로, 보는 달에 따라 summary가 달라지면 의도와 어긋난다.
 - 할 일
   - [ ] 프론트가 `end_date`를 어떻게 보내는지 확인. 항상 오늘이면 문제없음.
   - [ ] 오늘이 아니라면 Redis 머지와 `current_streak` 기준을 서버의 오늘 날짜(`StatService.today`)로 바꾸고, `end_date`는 calendar 필터에만 쓰도록 수정. 관련 테스트 추가.

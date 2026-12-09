@@ -17,6 +17,55 @@ def to_calendar_status(status: str, hint_count: int, is_outage: bool) -> Calenda
 
 
 @dataclasses.dataclass(frozen=True)
+class ResultSummary:
+    total_success_days: int
+    total_played_days: int
+    success_rate: float  # percent (0-100)
+    avg_guess_when_correct: float
+    avg_hints_when_correct: float
+
+
+def calc_result_summary(
+    result_map: ResultMap,
+    outage_dates: set[datetime.date],
+    end_date: datetime.date,
+) -> ResultSummary:
+    """Totals and averages over all history.
+
+    Outage days count for nothing, as in the streaks and the calendar.
+    FAIL on end_date means not solved yet, so that day is not played yet;
+    FAIL on an earlier day was never finished and counts as a failure.
+    Averages cover success days only.
+    """
+    success_days = 0
+    played_days = 0
+    total_guess = 0
+    total_hints = 0
+
+    for d, entry in result_map.items():
+        if d in outage_dates:
+            continue
+        if d == end_date and entry.status == UserQuizStatus.FAIL.value:
+            continue
+        played_days += 1
+        if entry.status == UserQuizStatus.SUCCESS.value:
+            success_days += 1
+            total_guess += entry.guess_count
+            total_hints += entry.hint_count
+
+    def ratio(numerator: int, denominator: int) -> float:
+        return round(numerator / denominator, 2) if denominator else 0.0
+
+    return ResultSummary(
+        total_success_days=success_days,
+        total_played_days=played_days,
+        success_rate=ratio(success_days * 100, played_days),
+        avg_guess_when_correct=ratio(total_guess, success_days),
+        avg_hints_when_correct=ratio(total_hints, success_days),
+    )
+
+
+@dataclasses.dataclass(frozen=True)
 class CurrentStreak:
     count: int
     # The non-outage day that ended the chain: FAIL, GIVEUP or no record

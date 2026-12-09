@@ -33,7 +33,7 @@ user_quiz_results 테이블를 활용해서
 - (나중에 추가할) 퀴즈별 통계를 위해 특정 날짜 데이터를 모두 조회하는 기능은 하루에 1번 정도라 성능 걱정을 크게 안해도 될듯
 
 ## 스텟 조회 API / 연속 정답 / outage_dates 테이블
-- `docs/user-stats/get-stats.md` 참고
+- `docs/archive/user-stats/get-stats.md` 참고
 
 ## Supabase DB 접근 방식
 - SQLAlchemy (asyncpg) + async engine으로 Supabase PostgreSQL에 직접 연결
@@ -42,7 +42,7 @@ user_quiz_results 테이블를 활용해서
   - connection pool: `pool_size`를 작게 설정하여 free tier 제한(60개) 대응
 
 ## Game API에서 Stat 집계 (Write-Behind + Daily Batch)
-- 설계 과정에서 검토한 대안과 비교는 `docs/user-stats/problems.md` 참고
+- 설계 과정에서 검토한 대안과 비교는 `docs/archive/user-stats/problems.md` 참고
 - 게임 중에는 Redis만 write, DB write는 하루 1번 배치로 처리 (Write-Behind 패턴)
 - 장애 격리: DB가 죽어도 게임 + 오늘치 조회 모두 정상 동작
 - 기존 game API에 `get_optional_user`를 추가하여, 로그인 유저의 경우 Redis에 stat을 기록
@@ -102,7 +102,7 @@ return 1
 6. **이탈(FAIL 유지)** → 추가 처리 없음
 
 ### Daily Batch / 데이터 유실 리스크
-- `docs/user-stats/daily-batch.md` 참고
+- `docs/archive/user-stats/daily-batch.md` 참고
 
 ### 정합성 검토
 

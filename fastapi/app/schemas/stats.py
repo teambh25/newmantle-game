@@ -19,6 +19,8 @@ class CalendarEntry(BaseModel):
 
 class StatSummary(BaseModel):
     total_success_days: int
+    total_played_days: int
+    success_rate: float  # percent (0-100)
     current_streak: int
     max_streak: int
     avg_guess_when_correct: float

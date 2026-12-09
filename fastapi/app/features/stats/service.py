@@ -9,11 +9,11 @@ from app.features.common.repository import OutageDateRepository
 from app.features.stats.calculator import (
     calc_current_streak,
     calc_max_streak,
+    calc_result_summary,
     to_calendar_status,
 )
 from app.features.stats.dto import FlushResult, QuizResultEntry, ResultMap
 from app.features.stats.repository import StatRepository
-from app.models import UserQuizStatus
 from app.schemas.stats import (
     CalendarEntry,
     CalendarStatus,
@@ -152,25 +152,16 @@ class StatService:
         end_date: datetime.date,
     ) -> StatSummary:
         """Calculate summary stats from all results."""
-        total_success = 0
-        total_guess = 0
-        total_hints = 0
-
-        for entry in result_map.values():
-            if entry.status == UserQuizStatus.SUCCESS.value:
-                total_success += 1
-                total_guess += entry.guess_count
-                total_hints += entry.hint_count
-
-        avg_guess = round(total_guess / total_success, 2) if total_success else 0.0
-        avg_hints = round(total_hints / total_success, 2) if total_success else 0.0
+        totals = calc_result_summary(result_map, outage_dates, end_date)
 
         return StatSummary(
-            total_success_days=total_success,
+            total_success_days=totals.total_success_days,
+            total_played_days=totals.total_played_days,
+            success_rate=totals.success_rate,
             current_streak=calc_current_streak(
                 result_map, outage_dates, end_date
             ).count,
             max_streak=calc_max_streak(result_map, outage_dates),
-            avg_guess_when_correct=avg_guess,
-            avg_hints_when_correct=avg_hints,
+            avg_guess_when_correct=totals.avg_guess_when_correct,
+            avg_hints_when_correct=totals.avg_hints_when_correct,
         )

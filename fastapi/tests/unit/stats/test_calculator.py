@@ -2,9 +2,12 @@
 
 import datetime
 
+import pytest
+
 from app.features.stats.calculator import (
     calc_current_streak,
     calc_max_streak,
+    calc_result_summary,
     to_calendar_status,
 )
 from app.schemas.stats import CalendarStatus
@@ -289,3 +292,104 @@ class TestCalcMaxStreak:
             D(2026, 3, 12): make_entry("FAIL"),
         }
         assert calc_max_streak(result_map, set()) == 0
+
+
+TODAY = D(2026, 3, 13)
+
+
+class TestCalcResultSummary:
+    """Totals and averages over the whole history.
+
+    A played day is any non-outage day with a record, except today while it
+    is still in progress (FAIL). Outage days count for nothing, matching the
+    streaks and the calendar.
+    """
+
+    def test_counts_success_and_settled_failures(self):
+        # FAIL on a past day was never finished, so it is a settled failure
+        result_map = {
+            D(2026, 3, 9): make_entry("SUCCESS"),
+            D(2026, 3, 10): make_entry("FAIL"),
+            D(2026, 3, 11): make_entry("GIVEUP"),
+            D(2026, 3, 12): make_entry("SUCCESS"),
+        }
+
+        summary = calc_result_summary(result_map, set(), TODAY)
+
+        assert summary.total_success_days == 2
+        assert summary.total_played_days == 4
+
+    @pytest.mark.parametrize(
+        "today_status, success_days, played_days",
+        [("FAIL", 1, 1), ("GIVEUP", 1, 2), ("SUCCESS", 2, 2)],
+        ids=["in-progress-excluded", "giveup-is-settled", "success-is-settled"],
+    )
+    def test_today_counts_only_once_settled(
+        self, today_status, success_days, played_days
+    ):
+        result_map = {
+            D(2026, 3, 12): make_entry("SUCCESS"),
+            TODAY: make_entry(today_status),
+        }
+
+        summary = calc_result_summary(result_map, set(), TODAY)
+
+        assert summary.total_success_days == success_days
+        assert summary.total_played_days == played_days
+
+    @pytest.mark.parametrize("status", ["SUCCESS", "FAIL", "GIVEUP"])
+    def test_outage_day_counts_for_nothing(self, status):
+        result_map = {
+            D(2026, 3, 11): make_entry("SUCCESS", guess_count=4, hint_count=2),
+            D(2026, 3, 12): make_entry(status, guess_count=100, hint_count=10),
+        }
+        outage = {D(2026, 3, 12)}
+
+        summary = calc_result_summary(result_map, outage, TODAY)
+
+        assert summary.total_success_days == 1
+        assert summary.total_played_days == 1
+        assert summary.success_rate == 100.0
+        assert summary.avg_guess_when_correct == 4.0
+        assert summary.avg_hints_when_correct == 2.0
+
+    def test_averages_cover_success_days_only(self):
+        result_map = {
+            D(2026, 3, 10): make_entry("SUCCESS", guess_count=4, hint_count=1),
+            D(2026, 3, 11): make_entry("SUCCESS", guess_count=7, hint_count=0),
+            D(2026, 3, 12): make_entry("GIVEUP", guess_count=50, hint_count=9),
+        }
+
+        summary = calc_result_summary(result_map, set(), TODAY)
+
+        assert summary.avg_guess_when_correct == 5.5
+        assert summary.avg_hints_when_correct == 0.5
+
+    def test_success_rate_is_percent_rounded_to_two_places(self):
+        result_map = {
+            D(2026, 3, 10): make_entry("SUCCESS"),
+            D(2026, 3, 11): make_entry("SUCCESS"),
+            D(2026, 3, 12): make_entry("FAIL"),
+        }
+
+        summary = calc_result_summary(result_map, set(), TODAY)
+
+        assert summary.success_rate == 66.67
+
+    @pytest.mark.parametrize(
+        "result_map, outage",
+        [
+            ({}, set()),
+            ({D(2026, 3, 12): make_entry("SUCCESS")}, {D(2026, 3, 12)}),
+            ({TODAY: make_entry("FAIL", guess_count=3)}, set()),
+        ],
+        ids=["no-records", "only-outage", "only-today-in-progress"],
+    )
+    def test_no_played_days_gives_zeros(self, result_map, outage):
+        summary = calc_result_summary(result_map, outage, TODAY)
+
+        assert summary.total_success_days == 0
+        assert summary.total_played_days == 0
+        assert summary.success_rate == 0.0
+        assert summary.avg_guess_when_correct == 0.0
+        assert summary.avg_hints_when_correct == 0.0

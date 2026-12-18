@@ -19,4 +19,4 @@ services:
     ports:
       - "5433:5432"
   redis-test:
-    image: redis:alpine
+    image: redis:8.2-alpine

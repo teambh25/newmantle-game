@@ -4,8 +4,10 @@ from dataclasses import fields
 
 from loguru import logger
 
+import app.exceptions as exc
 import app.schemas as schemas
 from app.features.admin.quiz_builder import QuizBuilder
+from app.features.admin.quiz_file_repo import QuizFileRepo
 from app.features.admin.repository import AdminRepo
 from app.features.admin.validator import Validator
 from app.features.common.redis_keys import RedisQuizKeys
@@ -19,8 +21,12 @@ class AdminService:
         outage_repo: OutageDateRepository,
         quiz_builder: QuizBuilder,
         validator: Validator,
+        quiz_file_repo: QuizFileRepo,
+        today: datetime.date,
     ):
         self.admin_repo = admin_repo
+        self.quiz_file_repo = quiz_file_repo
+        self.today = today
         self.outage_repo = outage_repo
         self.validator = validator
         self.quiz_builder = quiz_builder
@@ -35,6 +41,31 @@ class AdminService:
         t2 = time.perf_counter()
 
         logger.debug(f"upsert_quiz build={t1 - t0:.3f}s, redis={t2 - t1:.3f}s")
+
+    async def read_quizzes(self) -> dict[datetime.date, schemas.Answer]:
+        """List the stored quizzes from yesterday onward.
+
+        Raises QuizInconsistentError naming the first file that lacks a quiz
+        row or a rank 1 word, since the game cannot serve such a file.
+        """
+        # Files are kept for 30 days, but the game only serves today and
+        # yesterday, so older files are left out of the list.
+        since = self.today - datetime.timedelta(days=1)
+        answers = {}
+        for date in sorted(self.quiz_file_repo.list_dates()):
+            if date < since:
+                continue
+            content = await self.quiz_file_repo.read_quiz(date)
+            if content.quiz is None:
+                raise exc.QuizInconsistentError(f"Quiz file {date} has no quiz row")
+            if content.rank_one is None:
+                raise exc.QuizInconsistentError(f"Quiz file {date} has no rank 1 word")
+            answers[date] = schemas.Answer(
+                word=content.quiz.word,
+                tag=content.quiz.tag,
+                description=content.quiz.description,
+            )
+        return answers
 
     async def read_all_answers(self):
         answer_keys, answers = await self.admin_repo.fetch_all_answers()

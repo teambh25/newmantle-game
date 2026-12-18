@@ -18,12 +18,17 @@ PRAGMA synchronous = OFF;
 CREATE TABLE scores (
     word  TEXT PRIMARY KEY CHECK (word NOT GLOB '*[^가-힣]*'),
     score REAL NOT NULL,
-    rank  INTEGER NOT NULL
+    rank  INTEGER            -- 1..max_rank, NULL beyond
+) WITHOUT ROWID;
+CREATE TABLE quiz (
+    date        TEXT PRIMARY KEY,  -- same date as the file name
+    answer      TEXT NOT NULL CHECK (answer NOT GLOB '*[^가-힣]*'),
+    tag         TEXT NOT NULL,
+    description TEXT NOT NULL
 );
-CREATE TABLE quiz (date TEXT, word TEXT, tag TEXT, description TEXT);
 
 -- insert every row inside a single transaction
-CREATE UNIQUE INDEX scores_rank ON scores(rank);  -- after the inserts
+CREATE UNIQUE INDEX scores_rank ON scores(rank) WHERE rank IS NOT NULL;  -- after the inserts
 
 PRAGMA user_version = 1;
 ```
@@ -35,8 +40,11 @@ PRAGMA user_version = 1;
   - 서버는 `immutable=1`로 열기 때문에 `-wal` 파일을 보지 않는다. checkpoint되지 않은 데이터는 보이지 않는다
   - `OFF`와 `DELETE`는 헤더를 rollback 모드로 두므로 괜찮다
 - rank 인덱스는 insert를 마친 뒤 만든다. 행마다 인덱스를 고치는 것보다 빠르다
+- 몇 위까지 순위를 공개할지(max_rank)는 퀴즈 설정이라 Airflow가 정한다. 1..max_rank만 rank를 넣고 나머지는 NULL로 둔다. 서버는 max_rank 설정 없이 NULL을 -1로 표시한다
+- `scores`는 `WITHOUT ROWID`로 둔다. word 인덱스와 테이블 본체가 B-tree 하나로 합쳐져 파일과 캐시가 대략 절반이 된다. `quiz`는 한 행이라 일반 테이블로 둔다
+- 한글 CHECK는 INSERT 때만 계산되므로 서버의 읽기에는 비용이 없다
 - 스키마를 바꾸면 `user_version`을 올리고 서버와 함께 배포한다
-- 업로드 전 검증(Airflow 쪽): 단어가 모두 한글인지, 정답이 `scores`에 없는지, 단어 수가 `max_rank` 이상인지, rank가 1..N으로 이어지는지, `journal_mode`가 WAL이 아닌지, quiz 행의 날짜가 파일 이름의 날짜와 같은지
+- 업로드 전 검증(Airflow 쪽): 단어가 모두 한글인지, 정답이 `scores`에 없는지, 단어 수가 max_rank 이상인지, rank가 1..max_rank로 이어지고 나머지는 NULL인지, `journal_mode`가 WAL이 아닌지, quiz 행의 날짜가 파일 이름의 날짜와 같은지
   - 서버는 반영 전에 검사하지 않는다. 도착한 파일은 로컬 파일과 같으므로(크기 확인, SSH MAC) 로컬 검사로 충분하다
 
 ## 파일을 올릴 때 (Airflow, SFTP)
@@ -58,7 +66,7 @@ sqlite3.connect(f"file:{path}?mode=ro&immutable=1", uri=True)
 
 - `mode=ro`: 읽기 전용으로 연다
 - `immutable=1`: 파일이 바뀌지 않는다고 가정한다. 잠금, journal 확인, 변경 감지를 모두 건너뛴다
-  - 그래서 파일 내용을 그 자리에서 고치면 안 된다. 교체는 항상 새 파일을 만든 뒤 `os.replace`로 한다
+  - 그래서 파일 내용을 그 자리에서 고치면 안 된다. 교체는 항상 임시 이름으로 올린 새 파일을 `posix_rename`으로 덮어쓴다
 - worker마다 연결 캐시(`{date: (conn, answer)}`)를 둔다
   - 그 날짜의 첫 요청에서 연다
   - 새 날짜를 열 때 오늘·어제가 아닌 연결은 닫는다. 열린 연결이 남아 있으면 파일을 지워도 디스크 공간이 반환되지 않는다

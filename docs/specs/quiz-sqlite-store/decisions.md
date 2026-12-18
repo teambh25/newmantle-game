@@ -127,7 +127,7 @@
 선택: A
 근거: B의 가공값은 Redis가 문자열만 담을 수 있어서 생긴 형태다. B는 `max_rank` 같은 게임 규칙이 Airflow와 서버 양쪽에 생겨 어긋날 수 있고, 규칙을 바꾸면 이미 만든 `.db`를 모두 다시 만들어야 한다. A는 Airflow가 퀴즈 데이터를, 서버가 게임 규칙을 맡아 책임이 나뉜다. 응답 시점의 가공 비용은 숫자 비교·반올림 수준이고, 지금도 Redis 문자열을 쪼개 숫자로 바꾸고 있다. 응답 형식은 바뀌지 않는다. 2026-12-18 사용자가 A를 골랐다
 영향: `quiz_builder.py`와 `RedisQuizData` 직렬화는 없어진다. `game/v2/service.py`의 guess·hint·give_up, worker별 정답 캐시(파일을 열 때 읽고 다시 열 때 갱신), Airflow `.db` 빌더, 서버 검증 범위
-상태: active
+상태: superseded by Dec-26 (rank를 원본 1..N으로 넣는 부분만. 표시 규칙을 서버가 적용하는 원칙은 유효)
 
 ### Dec-11. 서버 검증은 바이트 수 일치와 읽기 확인 두 가지만 하고, 내용 검증은 Airflow가 한다
 영향도: significant · 출처: ai-suggested
@@ -309,4 +309,29 @@
 선택: A
 근거: 앱은 퀴즈 파일에 쓰지 않으므로 `:ro`가 실제 동작과 맞고, 앱 버그로 파일이 바뀌는 일을 막는다. 디렉터리가 없을 때 docker가 만들면 root 소유가 되어 SFTP로 쓸 수 없으므로 배포 전에 만들어 둔다. 파일이 SSH 사용자 소유가 되어 Dec-14의 cron도 `sudo` 없이 그 사용자의 crontab에 둘 수 있다. 실패한 업로드의 `.tmp`도 같은 cron(`-type f -mtime +30`)이 지운다. B는 쓰지 않는 쓰기 권한을 앱에 남기고, root 소유 디렉터리에 다른 사용자의 쓰기를 허용하는 설정이 따로 든다
 영향: Dec-17 대체(위치·파일 이름은 그대로). `docker-compose.yml` mount에 `:ro`, 서버 준비 절차(`mkdir quiz-data`와 소유권), Dec-14 crontab 위치. 2026-12-18 사용자 지적으로 컨테이너 경로를 `quiz_dir` 환경변수 대신 로그 경로처럼 코드 상수(`common/quiz_db.py`의 `QUIZ_DIR`)로 둔다. 환경마다 달라지는 값이 아니고 mount 대상과 짝을 이루는 값이다
+상태: active
+
+### Dec-25. `.db` 스키마: `scores`는 `WITHOUT ROWID`, `quiz`는 `date` PK에 `answer` 열, 모든 열 `NOT NULL`, 서버는 `WHERE date = ?`와 `immutable=1`로 읽는다
+영향도: significant · 출처: user-suggested
+
+문제: Dec-10의 `.db` 계약에서 비어 있던 제약(NULL, 한 행, 날짜 불일치)과 테이블 구조를 어떻게 정할 것인가
+옵션
+  (A) 지금 계약대로 둔다. `quiz(date, word, tag, description)`에 제약 없음, `scores`는 일반 테이블
+  (B) `quiz`에 `id INTEGER PRIMARY KEY CHECK (id = 1)`을 두어 한 행을 강제한다
+  (C) `quiz(date TEXT PRIMARY KEY, answer, tag, description)`에 모두 `NOT NULL`, 서버는 파일 이름의 날짜로 `WHERE date = ?` 조회. `scores`는 `WITHOUT ROWID`
+선택: C
+근거: A는 `tag`·`description`이 NULL인 파일이 오면 `GET /admin/quizzes`가 정한 500(날짜 포함)이 아니라 처리되지 않은 Pydantic 오류로 실패하고, 다른 날짜의 quiz를 넣은 파일을 서버가 알아채지 못한다. B의 `INTEGER PRIMARY KEY`는 rowid 별칭이라 성능 이득이 없고, 한 행짜리 테이블이라 따질 성능도 없다. C는 `WHERE date = ?`로 읽어서 다른 날짜의 행이 든 파일이 "quiz 없음"으로 드러나고, 다른 날짜의 행이 더 있어도 읽지 않으니 한 행 제약이 따로 필요 없다. 아직 배포 전이라 `NOT NULL`을 지금 넣어도 비용이 없다. 열 이름은 `word` 대신 `answer`로 둔다(`scores.word`와 구분되고 뜻이 바로 보인다). `scores`를 `WITHOUT ROWID`로 두면 word 인덱스와 테이블 본체 두 B-tree가 하나로 합쳐진다. 합성 38만 단어로 잰 크기는 일반 테이블 17.9MB → 10.1MB이고, guess가 고르게 흩어지므로 캐시에 올라오는 페이지도 대략 절반이 된다. `quiz`는 한 행이라 `WITHOUT ROWID` 이득이 없어 일반 테이블로 둔다. `word NOT GLOB '*[^가-힣]*'` CHECK는 유지한다. CHECK는 INSERT 때만 계산되고 INSERT는 Airflow 데스크톱에서만 일어나므로, 서버의 SELECT에는 비용이 없다(연결을 열 때 스키마 문장 파싱만 µs 단위). 서버 연결은 `mode=ro&immutable=1`로 연다. 파일은 그 자리에서 고쳐지지 않고 rename으로만 교체되므로 잠금·변경 감지가 필요 없다. 아직 배포 전이라 `user_version`은 1로 둔다. 2026-12-19 사용자가 `NOT NULL`, `date` PK, `answer` 열 이름, `WITHOUT ROWID`, `immutable=1`을 골랐다. GLOB 유지와 `quiz`를 일반 테이블로 두는 것은 제가 추천했고 사용자가 반대하지 않은 사항이다
+영향: plan Context의 `.db` 계약, `docs/rules/quiz-sqlite.md`, `common/quiz_db.py`(`SELECT_QUIZ_SQL`, `QuizRow`, `open_readonly`), Airflow 빌더와 업로드 전 검증, Dec-6(rank 인덱스는 Dec-26의 부분 인덱스로 바뀜)
+상태: active
+
+### Dec-26. 순위 공개 범위(max_rank)는 퀴즈 데이터로 보고 Airflow가 파일에 담는다. 범위 밖 rank는 NULL이고, 서버는 max_rank 설정을 갖지 않는다
+영향도: significant · 출처: user-suggested
+
+문제: max_rank를 서버 설정으로 둘 것인가, 퀴즈를 만드는 쪽(Airflow)이 정해 파일에 담을 것인가
+옵션
+  (A) Dec-10대로 파일에 rank 1..N을 모두 넣고, 서버가 `configs.max_rank`로 범위 밖을 -1로 바꾸고 hint 요청을 `Path(le=max_rank)`로 막는다
+  (B) Airflow가 rank를 1..max_rank까지만 넣고 나머지는 NULL로 둔다. rank 인덱스는 `WHERE rank IS NOT NULL` 부분 인덱스. 서버는 NULL을 -1로 바꾸고, hint는 `WHERE rank = ?`로 찾아서 행이 없으면 422(`Invalid hint request`)를 돌려준다
+선택: B
+근거: 몇 위까지 공개할지는 퀴즈 설정이라 퀴즈를 만드는 쪽에 두는 것이 맞다. A는 같은 값을 서버 환경변수와 Airflow가 따로 알아야 하고, 바꿀 때 서버도 다시 배포해야 한다. B는 기준이 파일 하나라 어긋날 수 없고, 날짜마다 다른 값도 쓸 수 있다. 퀴즈 로직(단어, 점수, 순위, 공개 범위)은 Airflow와 파일이, 게임 로직(정답 판정, 반올림, 범위 밖 -1 표시, 초성 힌트, 날짜 접근 규칙)은 서버가 맡도록 경계를 분명히 한다. B는 범위 밖 hint 요청도 DB 조회를 거치지만, 프론트가 정상 동작하면 그런 요청은 거의 없고 지금 validation으로 걸러지는 수도 매우 적다. 조회는 부분 인덱스 탐색 한 번이다(`EXPLAIN QUERY PLAN`으로 인덱스 사용 확인). 부분 인덱스로 rank 인덱스가 max_rank 행만 담아 파일이 23.5MB → 17.9MB로 준다(합성 데이터). 범위 밖 hint의 상태 코드는 API 문서의 422를 유지하고, 본문만 FastAPI 기본 validation 형식에서 날짜 오류와 같은 `{"detail": "Invalid hint request"}`로 바뀐다. 2026-12-19 사용자가 B와 422 유지를 골랐다
+영향: Dec-10의 rank 부분을 대체한다(원본 1..N → 1..max_rank, 나머지 NULL. 반올림·초성 힌트는 그대로 서버). Dec-6의 rank 인덱스는 부분 인덱스가 된다. Phase 2: `configs.max_rank`와 `Path(le=max_rank)` 제거, game service가 NULL을 -1로 표시하고 없는 rank를 도메인 예외로 내기, `docs/api/game-v2.md`의 422 본문 갱신. 1단계 동안 옛 Redis 빌더·validator는 `configs.max_rank`를 계속 쓴다. Airflow 업로드 전 검증: rank가 1..max_rank로 이어지고 나머지는 NULL인지
 상태: active

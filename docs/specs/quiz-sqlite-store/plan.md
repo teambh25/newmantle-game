@@ -18,11 +18,11 @@
   - game v2 응답 형식은 바뀌지 않는다. v1(`app/features/game/v1`)은 고치지 않는다(지금도 410만 돌려준다)
   - 기록 key(`user|guest:...:quiz:{date}:stat`)와 `outage:dates`는 Redis에 그대로 둔다(Dec-5)
   - 같은 날짜를 다시 올리면 파일이 통째로 교체된다(upsert). 실패하면 기존 파일은 그대로다
-- `.db` 계약 (Airflow ↔ 서버, Dec-10)
-  - `scores(word TEXT PRIMARY KEY CHECK (word NOT GLOB '*[^가-힣]*'), score REAL, rank INTEGER)`, `rank`에 UNIQUE 인덱스. 정답 단어는 넣지 않는다. rank는 1..N 연속
-  - `quiz(date, word, tag, description)` 한 행
+- `.db` 계약 (Airflow ↔ 서버, Dec-10, Dec-25, Dec-26)
+  - `scores(word TEXT PRIMARY KEY CHECK (한글), score REAL NOT NULL, rank INTEGER) WITHOUT ROWID`, `rank`에 `WHERE rank IS NOT NULL` UNIQUE 부분 인덱스. 정답 단어는 넣지 않는다. rank는 1..max_rank로 이어지고 그 밖은 NULL이다. 몇 위까지 공개할지(max_rank)는 Airflow가 정한다
+  - `quiz(date TEXT PRIMARY KEY, answer TEXT NOT NULL CHECK (한글), tag TEXT NOT NULL, description TEXT NOT NULL)`. 서버는 파일 이름의 날짜로 `WHERE date = ?` 조회
   - `PRAGMA user_version = 1`, `journal_mode=OFF`(WAL 금지, Dec-19). 빌드·읽기·업로드 규칙은 `docs/rules/quiz-sqlite.md`
-  - 서버가 응답할 때 적용하는 규칙: score 소수 둘째 자리 반올림, `max_rank` 밖 rank는 -1, 정답 판정은 캐시한 정답과 비교, hint 0은 정답의 초성
+  - 서버가 응답할 때 적용하는 규칙: score 소수 둘째 자리 반올림, NULL rank는 -1, 없는 rank의 hint는 422, 정답 판정은 캐시한 정답과 비교, hint 0은 정답의 초성
   - 전달: `quiz-data/YYYY-MM-DD.db.<uuid>.tmp`로 SFTP `put(confirm=True)` → `posix_rename`으로 `YYYY-MM-DD.db`에 덮어쓰기. 실패하면 임시 파일 삭제 (Dec-21)
 - 참고할 기존 패턴
   - `AdminRepo.upsert_quiz`: 임시에 다 쓰고 검증한 뒤 rename으로 교체한다. 같은 구조를 Airflow의 SFTP 업로드로 옮긴다
@@ -57,6 +57,7 @@
   - [x] (2026-12-18) `GET /admin/quizzes`: `QUIZ_DIR`에서 어제 이후 날짜의 `YYYY-MM-DD.db`를 `mode=ro`로 열어 `read_quiz_row`와 `read_word_by_rank(conn, 1)`을 읽는다. 읽지 못하는 파일이 있으면 그 날짜를 담아 500 (Dec-22, Dec-23)
   - [x] (2026-12-18) docker-compose mount를 `./quiz-data:/data/quizzes:ro`로 바꾼다 (Dec-24)
   - 옛 `GET /admin/quizzes/answers`(Redis)는 그대로 둔다. Airflow가 이미 등록된 정답을 받아 같은 정답으로 `.db`를 만드는 데 쓴다 (Dec-15, Dec-23)
+  - [x] (2026-12-19) 스키마 갱신 반영: `quiz.answer` 열, `WHERE date = ?` 조회(다른 날짜의 행이 든 파일은 quiz 없음 → 500), `open_readonly`에 `immutable=1`, 테스트 픽스처를 계약 스키마로 (Dec-25)
   - 서버 준비: 배포 전에 `quiz-data/`를 SSH 사용자 소유로 만든다 (Dec-24)
 - 완료 기준
   - 테스트 통과(`GET /admin/quizzes`: 정상 파일 목록, 어제보다 이전 파일 제외, quiz 행이나 rank 1 행이 없는 파일에서 500)
@@ -64,13 +65,14 @@
 
 ### Phase 2. game을 SQLite로 전환 (2단계 배포)
 - 진행: [ ] 대기
-- 목표: game이 파일을 읽고, Redis 퀴즈 쓰기와 조회 코드가 사라진다 (Dec-9, Dec-10, Dec-15, Dec-23)
+- 목표: game이 파일을 읽고, Redis 퀴즈 쓰기와 조회 코드가 사라진다. 서버는 max_rank 설정을 갖지 않는다 (Dec-9, Dec-10, Dec-15, Dec-23, Dec-26)
 - 할 일
   - `game/repository.py`: worker별 `{date: (conn, answer)}` 캐시. 그 날짜의 첫 요청에서 `mode=ro&immutable=1`로 열고, 새 날짜를 열 때 오늘·어제가 아닌 연결을 닫는다. 무효화 로직은 두지 않는다
-  - `game/v2/service.py`: guess·hint·give_up에 표시 규칙 적용. 응답 형식은 그대로
+  - `game/v2/service.py`: guess·hint·give_up에 표시 규칙 적용. 응답 형식은 그대로. NULL rank는 -1, 파일에 없는 rank의 hint는 도메인 예외 → 라우터가 422 `Invalid hint request` (Dec-26)
+  - `configs.max_rank`와 hint 라우터의 `Path(le=max_rank)`를 지운다(`ge=0`은 남김). `docs/api/game-v2.md`의 rank 범위 422 본문을 고친다 (Dec-26)
   - 지운다: 옛 `PUT /admin/quizzes`, `GET /admin/quizzes/answers`, `DELETE /admin/quizzes/{date}`, `QuizBuilder`, `RedisQuizData`, `validator.validate_quiz`·`validate_delete_date`, Redis 퀴즈 key 코드(`fetch_all_answers` 포함), Nginx `location = /admin/quizzes`
 - 완료 기준
-  - 테스트 통과(guess 적중·정답·없는 단어, hint 0과 rank, give_up, 파일 없는 날짜, 표시 규칙, 연결 정리)
+  - 테스트 통과(guess 적중·정답·없는 단어·공개 범위 밖 단어, hint 0과 rank·범위 밖 rank 422, give_up, 파일 없는 날짜, 표시 규칙, 연결 정리)
   - prod 전환 직후 guess·hint·give_up이 Redis 때와 같은 응답을 준다(같은 날짜 샘플 비교)
 
 ### Phase 3. 운영 정리

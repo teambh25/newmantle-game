@@ -4,10 +4,10 @@ This file provides guidance to Claude Code (claude.ai/code) when working with co
 
 ## Project Overview
 
-Korean word guessing game API (similar to Semantle). FastAPI backend fronted by Nginx with SSL.
+Korean word guessing game API (similar to Semantle).
 
-- **Redis** is the primary store (AOF persistence). Data auto-expires via TTL, so preserve the established key patterns and TTL behavior when changing persistence.
-- **PostgreSQL (Supabase)** persists user stats and also handles auth. It is external and not part of Docker Compose.
+- **Redis** is the primary store. Data auto-expires via TTL, so preserve the established key patterns and TTL behavior when changing persistence.
+- **PostgreSQL (Supabase)** persists user stats and also handles auth. It is external and not part of Docker Compose (the `postgres-test` container is for tests only).
 
 ## Operating Context
 
@@ -21,27 +21,23 @@ Korean word guessing game API (similar to Semantle). FastAPI backend fronted by 
 
 ## Commands
 
-```bash
-# Run all containers
-sudo docker-compose up -d
+Tests need the Redis/Postgres test containers, so run them through Docker Compose rather than plain `pytest`.
 
+```bash
 # Run tests
 docker compose -f docker-compose.test.yml run --rm fastapi-test
 
 # Run a single test
-docker compose -f docker-compose.test.yml run --rm fastapi-test tests/unit/game/test_service.py -v
+docker compose -f docker-compose.test.yml run --rm fastapi-test tests/unit/game/test_game_service_v2.py -v
 
-# Lint & format (from fastapi/ directory)
+# Lint & format
 cd fastapi && ruff check --fix && ruff format
 ```
 
 ## Conventions
 
-- **Layering**: Routers -> Services -> Repositories. Keep routers thin, put business rules in services, and isolate Redis/DB access in repositories.
-- **Timezone**: Dates follow Seoul time (KST, UTC+9).
-- **Errors & responses**: Use the custom `BaseAppException` hierarchy and existing `app.schemas` models rather than raw HTTP errors or ad-hoc response shapes.
-- **Secrets**: Create local config from `.env.example`; never commit secrets.
-- **Tests**: Follow the rules in [fastapi/tests/README.md](fastapi/tests/README.md).
+- **Errors**: Services raise domain exceptions from the `BaseAppException` hierarchy (`app/exceptions`), not `HTTPException`. Routers catch them and translate them into `HTTPException` with the appropriate status code. Add a new exception type only when a caller needs to handle it differently.
+- **Tests**: Use TDD: write a failing test first, make it pass, then refactor. Code that the testing rules exempt from unit tests (simple delegation or mapping) is also exempt from this step. Follow the testing rules in [fastapi/tests/README.md](fastapi/tests/README.md).
 - **Commits**: Conventional Commits with a scope, e.g. `feat(game): ...`, `fix(admin): ...`, `test(stats): ...`, `docs: ...`. Keep commits focused and imperative.
 - **PRs**: Explain the behavior change, list affected endpoints or Redis keys, and include test results.
 

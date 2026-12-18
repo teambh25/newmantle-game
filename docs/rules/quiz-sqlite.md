@@ -1,0 +1,69 @@
+# 퀴즈 SQLite 파일 설정 규칙
+
+퀴즈 데이터는 날짜마다 SQLite 파일(`YYYY-MM-DD.db`) 하나에 들어 있다. Airflow가 파일을 만들어 업로드하고, 서버는 받아서 읽기만 한다. 파일을 만들 때와 읽을 때의 설정을 정리한다.
+
+> 2단계 배포 전까지 game은 아직 Redis의 퀴즈를 읽는다. 업로드 규칙은 1단계부터, 읽기 규칙은 2단계부터 적용된다.
+
+## 전제
+- 퀴즈 파일은 한 번 만들면 내용이 바뀌지 않는다. 고칠 때는 파일을 통째로 새로 만들어 교체한다
+- 서버는 퀴즈 파일에 쓰지 않는다. 쓰기는 Airflow가 빌드할 때 한 번만 한다
+- 그래서 동시 쓰기, 잠금, 롤백을 신경 쓰지 않는 설정을 쓴다
+
+## 파일을 만들 때 (Airflow)
+
+```sql
+PRAGMA journal_mode = OFF;
+PRAGMA synchronous = OFF;
+
+CREATE TABLE scores (
+    word  TEXT PRIMARY KEY CHECK (word NOT GLOB '*[^가-힣]*'),
+    score REAL NOT NULL,
+    rank  INTEGER NOT NULL
+);
+CREATE TABLE quiz (date TEXT, word TEXT, tag TEXT, description TEXT);
+
+-- insert every row inside a single transaction
+CREATE UNIQUE INDEX scores_rank ON scores(rank);  -- after the inserts
+
+PRAGMA user_version = 1;
+```
+
+- `journal_mode = OFF`: 롤백 journal을 쓰지 않는다. 빌드는 임시 파일에 하고, 실패하면 파일을 지우고 처음부터 다시 만든다. 그래서 되돌릴 일이 없다
+- `synchronous = OFF`: 빌드하는 동안 fsync를 하지 않는다. 마지막에 연결을 닫은 뒤 업로드한다
+- **WAL 모드는 쓰지 않는다**
+  - WAL 설정은 파일 헤더에 남아서, 받는 쪽도 WAL 모드로 열게 된다
+  - 서버는 `immutable=1`로 열기 때문에 `-wal` 파일을 보지 않는다. checkpoint되지 않은 데이터는 보이지 않는다
+  - `OFF`와 `DELETE`는 헤더를 rollback 모드로 두므로 괜찮다
+- rank 인덱스는 insert를 마친 뒤 만든다. 행마다 인덱스를 고치는 것보다 빠르다
+- 스키마를 바꾸면 `user_version`을 올리고 서버와 함께 배포한다
+- 업로드 전 검증(Airflow 쪽): 단어가 모두 한글인지, 정답이 `scores`에 없는지, 단어 수가 `max_rank` 이상인지, rank가 1..N으로 이어지는지, `journal_mode`가 WAL이 아닌지
+
+## 업로드를 받을 때 (서버)
+- 요청마다 다른 임시 파일 이름(`YYYY-MM-DD.db.<uuid>.tmp`)으로 퀴즈 디렉터리에 쓴다
+- 검증은 두 가지만 한다
+  - 받은 바이트 수가 `Content-Length`와 같은지
+  - `mode=ro`로 열어 game이 쓰는 쿼리로 정답 행(`quiz`)과 rank 1 행을 읽을 수 있는지, `quiz.date`가 URL 날짜와 같은지. 확인한 뒤 바로 닫는다
+  - 잘린 파일은 바이트 수가, SQLite가 아닌 파일·스키마 불일치·WAL에 남은 빈 테이블·다른 날짜 퀴즈는 읽기 확인이 막는다. 나머지 내용 검증은 Airflow가 한다
+- 통과하면 `os.replace`로 `YYYY-MM-DD.db`에 덮어쓴다. 실패하면 임시 파일만 지우고 기존 파일은 그대로 둔다
+- 이미 열린 연결은 교체 전의 파일을 계속 읽는다. 오늘 파일을 교체했다면 앱을 재시작해야 반영된다
+
+## 파일을 읽을 때 (서버 game)
+
+```python
+sqlite3.connect(f"file:{path}?mode=ro&immutable=1", uri=True)
+```
+
+- `mode=ro`: 읽기 전용으로 연다
+- `immutable=1`: 파일이 바뀌지 않는다고 가정한다. 잠금, journal 확인, 변경 감지를 모두 건너뛴다
+  - 그래서 파일 내용을 그 자리에서 고치면 안 된다. 교체는 항상 새 파일을 만든 뒤 `os.replace`로 한다
+- worker마다 연결 캐시(`{date: (conn, answer)}`)를 둔다
+  - 그 날짜의 첫 요청에서 연다
+  - 새 날짜를 열 때 오늘·어제가 아닌 연결은 닫는다. 열린 연결이 남아 있으면 파일을 지워도 디스크 공간이 반환되지 않는다
+- 요청 처리 중에 동기로 직접 호출한다. 연결을 다른 스레드에 넘기지 않는다
+- 나머지 PRAGMA(`cache_size`, `mmap_size` 등)는 기본값을 쓴다
+  - `cache_size` 기본값은 연결당 약 2MB이고, 연결은 최대 2개다
+  - 자주 읽는 페이지는 OS page cache가 들고 있다. 1GB 서버에서 수치를 키우면 오히려 메모리를 뺏긴다
+
+## 파일 삭제
+- 호스트 cron이 업로드 후 30일이 지난 파일을 지운다: `find <repo>/quiz-data -type f -mtime +30 -delete`
+- 수동 삭제는 `DELETE /admin/quizzes/{date}`로 미래 날짜만 지운다. 오늘·어제 파일은 worker가 열어 두고 있을 수 있다

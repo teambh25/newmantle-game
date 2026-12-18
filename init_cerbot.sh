@@ -1,11 +1,39 @@
 #!/bin/sh
-mkdir -p certbot/conf
-mkdir -p certbot/www
+# Issue the first Let's Encrypt certificate on a fresh server.
+# Run from the repository root before `docker-compose up -d`.
+#
+# NOTE: This script was rewritten for the current setup (hardcoded
+# nginx/newmantle.conf, no template) and has NOT been run since the rewrite.
+# Check each step manually the first time you use it.
+set -eu
 
-# 환경 변수로 conf 파일 만들기 (한번 실행해봐야됨...)
-export $(xargs < .env) # 전체 환경 변수를 등록하니 조심해서 쓸것..
-envsubst <./nginx/newmantle.conf.template > ./nginx/newmantle.conf
+# Read only the two values we need instead of exporting the whole .env.
+SERVER_URL=$(sed -n 's/^SERVER_URL=//p' .env | tr -d "\"' ")
+EMAIL=$(sed -n 's/^EMAIL=//p' .env | tr -d "\"' ")
 
-# 환경 변수로 실핼 할 수 있게 바꾸면 좋을듯...
-sudo docker-compose run --rm certbot certonly --webroot --webroot-path=/var/www/certbot -d {server_url} --email {email}
-# sudo docker-compose run --rm certbot renew # --dry-run
+if [ -z "$SERVER_URL" ] || [ -z "$EMAIL" ]; then
+    echo "SERVER_URL and EMAIL must be set in .env" >&2
+    exit 1
+fi
+
+# nginx/newmantle.conf has the domain hardcoded, so it must match the
+# certificate being issued, or nginx will fail to find the certificate.
+if ! grep -q "server_name $SERVER_URL;" nginx/newmantle.conf; then
+    echo "SERVER_URL ($SERVER_URL) does not match server_name in nginx/newmantle.conf" >&2
+    exit 1
+fi
+
+mkdir -p certbot/conf certbot/www
+
+# nginx cannot start before the certificate exists (its 443 block points at
+# the certificate files), so use certbot's standalone server on port 80.
+# Port 80 must be free: stop nginx first if it is running.
+# --entrypoint overrides the renew loop defined for the certbot service.
+sudo docker-compose run --rm -p 80:80 --entrypoint certbot certbot \
+    certonly --standalone \
+    -d "$SERVER_URL" --email "$EMAIL" \
+    --agree-tos --no-eff-email --non-interactive
+
+# Renewal is handled by the certbot service in docker-compose.yml.
+# To test renewal manually:
+# sudo docker-compose run --rm --entrypoint certbot certbot renew --dry-run

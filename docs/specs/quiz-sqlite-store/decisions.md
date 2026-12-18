@@ -103,7 +103,7 @@
 선택: A
 근거: 무거운 파싱이 없어서 같은 프로세스에서 받아도 guess에 주는 영향이 작을 것으로 본다(64KB 조각 쓰기, 동기 SQLite·fsync는 `to_thread`). B는 프로세스까지 분리되지만 서버를 다시 만들 때 키와 스크립트를 손으로 설치해야 하고, 검증 로직과 스키마 버전을 앱 밖에서 따로 맞춰야 한다. free tier 인스턴스가 예고 없이 종료될 수 있어서 이 부담이 크다. C는 주 3회, 15MB 파일 하나에는 이득이 없고 `grpcio` 메모리, 4MB 메시지 한도 우회, Nginx `grpc_pass`, 인증 재구현 비용만 든다. 2026-12-18 사용자가 A를 골랐다
 영향: admin 라우터, Nginx `location`과 본문 크기 제한, Airflow DAG. 업로드 중 guess p99는 dev에서 측정한다
-상태: active
+상태: superseded by Dec-21
 
 ### Dec-9. game 조회는 SQLite를 동기로 직접 호출한다
 영향도: local · 출처: ai-suggested
@@ -140,7 +140,7 @@
 선택: B
 근거: 기준은 "이 검사가 없으면 망가진 파일이 조용히 반영되어 그 날짜의 게임 전체가 깨지는가"다. 잘린 파일은 바이트 수가, 스키마 불일치·WAL에 남아 빈 테이블·SQLite가 아닌 파일은 읽기 확인이, 다른 날짜의 퀴즈를 잘못 올린 경우는 날짜 비교가 막는다. 셋 다 비용이 거의 없다. A의 나머지 항목은 퀴즈 내용의 정합성이라 Airflow가 업로드 전에 검사하고(한글은 CHECK 제약으로 빌드 때 막는다), 빠져도 일부 요청만 실패하며 다시 올려 고칠 수 있다. `quick_check`는 바이트 수와 TCP로 대부분 대체된다. C는 날짜 불일치 실수를 없애지 못하고 감지만 못 하게 만들어, 다른 날의 정답이 조용히 반영된다. 2026-12-18 사용자가 B를 골랐다
 영향: admin 업로드 서비스, Airflow 업로드 전 검증(한글, 정답 제외, 단어 수 ≥ `max_rank`, rank 1..N 연속, `journal_mode=DELETE`). 기존 `validator.validate_quiz`는 없어진다
-상태: active
+상태: superseded by Dec-22
 
 ### Dec-12. 업로드는 과거 날짜만 거부하고, 오늘 날짜는 핫픽스용으로 허용한다
 영향도: local · 출처: user-suggested
@@ -207,7 +207,7 @@
 선택: A, 나
 근거: GET은 1단계에서 Airflow가 이미 등록된 날짜의 정답을 받을 때와 2단계 전에 파일이 모두 있는지 확인할 때 쓴다(Dec-15). 파일이 30일 남으므로(Dec-14) 어제 이후만 돌려줘야 응답 의미가 지금과 같다. DELETE는 잘못 올린 미래 퀴즈를 SSH 없이 지우는 데 쓴다. 연결은 worker가 그 날짜의 첫 요청에서 열고, game은 오늘·어제만 받는다. 어제 파일을 지우면 이미 연 worker는 옛 inode를 계속 읽고 아직 열지 않은 worker는 404를 내 결과가 갈린다. Redis에서는 없던 문제라 (가)를 (나)로 좁힌다. 과거 파일은 cron이 지우므로 손으로 지울 일이 없다. 결과적으로 과거·오늘 파일은 업로드·삭제로 바뀌지 않고, 예외는 오늘 핫픽스 업로드(Dec-12, Dec-13) 하나다. 2026-12-18 사용자가 A와 (나)를 골랐다
 영향: admin repository·service의 `read_all_answers`·`delete_quiz`, `validate_delete_date`(오늘 거부 → 오늘·과거 거부). 기존 동작 변경이다
-상태: active
+상태: superseded by Dec-23
 
 ### Dec-17. 퀴즈 파일은 저장소의 `./quiz-data`(컨테이너 `/data/quizzes`)에 bind mount로 두고, 업로드 임시 파일은 요청마다 다른 이름으로 같은 디렉터리에 쓴다
 영향도: local · 출처: ai-suggested
@@ -220,7 +220,7 @@
 선택: A
 근거: 다른 서비스(`./redis/data`, `./certbot/conf`)와 같은 방식이라 호스트에서 cron과 수동 확인이 쉽다. B는 소스와 데이터가 섞이고, C는 호스트 경로가 `/var/lib/docker/volumes/...`라 cron과 확인이 불편하다. `os.replace`가 원자적이려면 임시 파일이 같은 파일 시스템에 있어야 해서 같은 디렉터리에 쓴다. 지금 Redis 구현은 임시 키 이름이 날짜마다 고정이라 같은 날짜 업로드가 겹치면 서로 덮어쓴다. 요청마다 다른 이름을 주면 비용 없이 막힌다. 2026-12-18 사용자가 A를 골랐다
 영향: `docker-compose.yml` fastapi volumes, `config.py`와 `.env.example`의 `quiz_dir`, `.gitignore`에 `quiz-data/`. Dec-14 cron은 `find <repo>/quiz-data -type f -mtime +30 -delete`로 보완한다(실패한 업로드의 `.tmp`도 지운다, 파일이 root 소유라 `sudo crontab`에 등록)
-상태: active
+상태: superseded by Dec-24
 
 ### Dec-18. 업로드 경로는 `PUT /admin/quizzes/{date}`로 두고, Nginx에 이 경로 전용 location을 추가한다
 영향도: local · 출처: ai-suggested
@@ -233,7 +233,7 @@
 선택: A
 근거: 기존 `location = /admin/quizzes`는 정확히 일치하는 경로에만 적용되어, 새 경로를 그대로 두면 전역 1M 제한으로 413이 난다. A는 Nginx 블록 하나로 끝나고, 1단계에서 옛 JSON `PUT`과 공존하며(Dec-15), 받기 전에 임시 파일 이름을 정할 수 있고, URL 날짜로 Dec-11의 날짜 비교를 한다. `DELETE /admin/quizzes/{date}`와 모양도 같다. B는 1단계에 Content-Type 분기가 필요하고 날짜 비교 검사가 빠진다. C는 B의 공존 문제에 더해 PUT과 DELETE의 모양이 어긋난다. 요청 버퍼링은 기본값(on)을 유지해 Nginx가 느린 업로드를 다 받은 뒤 로컬로 빠르게 넘기게 한다(worker를 붙잡지 않고 `Content-Length`도 붙는다). 경로는 Dec-8 때 함께 제안했지만 따로 묻지 않았던 부분이라 여기서 확정한다. 2026-12-18 사용자가 A를 골랐다. regex와 prefix(`/admin/quizzes/`) 중 regex는 제가 고른 세부 사항이다(ai-selected, 이 항목만)
 영향: `nginx/newmantle.conf`(1단계에 추가, 옛 `location = /admin/quizzes`는 2단계에 삭제), admin 라우터
-상태: active
+상태: superseded by Dec-21
 
 ### Dec-19. `.db`는 `journal_mode=OFF`, `synchronous=OFF`로 빌드하고, 서버는 기본 PRAGMA로 읽는다
 영향도: local · 출처: user-suggested
@@ -246,4 +246,67 @@
 선택: B
 근거: 서버는 퀴즈 파일에 쓰지 않고, Airflow는 임시 파일에 한 번만 쓴다. 빌드가 실패하면 파일을 지우고 다시 만들면 되므로 롤백할 일이 없어 journal이 필요 없다. 계약에 필요한 조건은 "WAL이 아님"뿐이고 OFF와 DELETE 모두 헤더를 rollback 모드로 둔다. C는 WAL 설정이 헤더에 남아 받는 쪽도 WAL로 열리고, `immutable=1` 연결은 `-wal` 파일을 보지 않아 checkpoint되지 않은 데이터가 사라진다. WAL의 장점인 읽기·쓰기 동시성도 쓰기가 없는 서버에서는 의미가 없다. 읽기 쪽 `cache_size`, `mmap_size`는 1GB 서버에서 키우면 손해라 기본값을 쓴다. 2026-12-18 사용자가 OFF를 골랐다
 영향: `.db` 계약(plan Context), Airflow 빌더와 업로드 전 검증(Dec-11의 `journal_mode=DELETE` 확인은 "WAL 아님" 확인으로 읽는다), `docs/rules/quiz-sqlite.md`
+상태: active
+
+### Dec-20. 업로드 API는 `Content-Length`를 필수로 받고, 응답은 옛 `PUT`과 같은 `{date: answer}` 모양으로 둔다
+영향도: local · 출처: ai-selected
+
+문제: 업로드 API의 요청 헤더 요구와 응답 모양을 어떻게 둘 것인가
+옵션
+  (A) `Content-Length`를 필수 헤더로 받는다(없으면 FastAPI 기본 422). 응답은 파일의 quiz 행으로 만든 `{date: {word, tag, description}}`
+  (B) `Content-Length` 없는 chunked 요청도 받고 바이트 수 비교를 건너뛴다. 응답은 빈 본문
+선택: A
+근거: Dec-11의 바이트 수 비교는 `Content-Length`가 있어야 성립한다. Nginx는 요청 버퍼링(Dec-18)으로 `Content-Length`를 붙여 넘기므로 정상 경로에서는 항상 있다. B는 잘린 파일을 막는 검사가 조건부가 된다. 응답을 옛 `PUT /admin/quizzes`와 같게 두면 Airflow가 결과를 로그로 남기는 코드를 그대로 쓸 수 있다. 같은 이유로 `quiz_dir` 기본값은 컨테이너 경로 `/data/quizzes`로 둬 prod `.env`를 고치지 않아도 동작하게 했다. 게임이 Phase 2에서 쓸 조회 쿼리는 `app/features/common/quiz_db.py`에 두고 업로드 검증이 같은 쿼리를 쓴다
+영향: `admin/routers.py`의 `upload_quiz`, `cores/config.py`, Airflow DAG(헤더·응답 처리), Phase 2 `game/repository.py`
+상태: superseded by Dec-21
+
+### Dec-21. `.db`는 Airflow가 SFTP로 퀴즈 디렉터리에 직접 올린다
+영향도: significant · 출처: user-suggested
+
+문제: Airflow가 만든 `.db`를 서버에 어떻게 전달할 것인가(Dec-8을 다시 정한다)
+옵션
+  (A) 업로드 API `PUT /admin/quizzes/{date}`(Dec-8, Dec-18, Dec-20)
+  (B) SFTP. 같은 디렉터리에 `YYYY-MM-DD.db.<uuid>.tmp`로 `put(confirm=True)`한 뒤 `posix_rename`으로 `YYYY-MM-DD.db`에 덮어쓴다. 실패하면 임시 파일을 지운다
+  (C) `rsync`
+선택: B
+근거: Airflow는 이미 게임 로그를 받으려고 SSH 키로 서버에 접속해 SFTP와 SSH 명령을 쓰고 있다. 그래서 Dec-8에서 SSH 쪽 옵션을 버린 이유(서버를 다시 만들 때 키를 손으로 설치하는 부담, 넓어지는 권한)는 이미 치른 비용이다. B는 업로드가 앱 프로세스를 거치지 않아, 이 작업의 출발점인 "등록 작업이 worker 안에서 돌아 guess가 멈추는 문제"가 구조적으로 사라진다. 업로드 라우터·서비스, Nginx 전용 location과 본문 크기 제한, 스트리밍·fsync 코드와 테스트도 필요 없다. 무결성은 `confirm=True`의 원격 크기 비교(잘린 파일)와 SSH MAC(전송 중 손상)이 맡는다. SFTP v3의 기본 `rename`은 대상이 있으면 실패해 같은 날짜 upsert와 오늘 핫픽스가 깨지므로, OpenSSH 확장 `posix-rename@openssh.com`(paramiko `posix_rename`)을 쓴다. 임시 파일을 같은 디렉터리에 두는 것은 rename이 원자적이려면 같은 파일 시스템이어야 하기 때문이고, 요청마다 다른 이름을 줘 같은 날짜 업로드가 겹쳐도 서로 덮어쓰지 않게 한다. fsync는 하지 않는다. paramiko가 `fsync@openssh.com`를 직접 지원하지 않고, 인스턴스가 사라지면 어차피 Airflow 재실행으로 복구한다. A는 앱 안에서 받으므로 업로드 중 guess p99를 따로 측정·관리해야 하고 코드가 많다. C는 원자적 교체와 체크섬을 자동으로 주지만, 날짜마다 새 파일이라 델타 전송 이득이 없고 양쪽에 `rsync` 바이너리와 별도 서브프로세스 호출이 필요하다. 2026-12-18 사용자가 B로 확정했다
+영향: Dec-8·Dec-18·Dec-20 대체. 업로드 API 코드(`upload_quiz`, `quiz_file_repo.py`, `validate_upload_date`·`validate_quiz_file`, `test_quiz_upload.py`)와 Nginx regex location은 만들지 않는다. Dec-20에서 정한 `quiz_dir` 기본값 `/data/quizzes`와 `common/quiz_db.py`의 공용 쿼리는 그대로 쓴다. Dec-12의 날짜 규칙(과거 거부, 오늘은 핫픽스로 허용)은 Airflow가 지킨다. Dec-13의 재시작은 유지하되 서버의 WARNING 로그 대신 Airflow가 오늘 날짜를 올린 뒤 같은 SSH 연결로 `docker-compose restart fastapi`를 실행한다. Dec-15의 1단계는 "업로드 API 배포"에서 "파일 조회 API 배포와 Airflow SFTP 업로드"로 바뀐다. 검증은 Dec-22, 조회·삭제는 Dec-23, 디렉터리 권한은 Dec-24
+상태: active
+
+### Dec-22. 반영 전 서버 검증은 두지 않는다. Airflow가 올리기 전에 로컬 파일을 검사하고, 올린 뒤 `GET /admin/quizzes`로 확인한다
+영향도: significant · 출처: ai-suggested
+
+문제: 서버가 파일을 받지 않게 되면서(Dec-21) 업로드된 `.db`를 무엇으로 검증할 것인가(Dec-11을 다시 정한다)
+옵션
+  (A) 반영 전 서버 검증을 유지한다. SFTP로 임시 파일까지 올리고, 서버 API가 검사한 뒤 rename한다
+  (B) 반영 전 서버 검증 없이, Airflow가 올리기 전에 로컬 파일을 검사하고 올린 뒤 서버 조회 API로 확인한다
+  (C) 올린 뒤 확인도 하지 않는다
+선택: B
+근거: Dec-11의 세 검사 중 바이트 수는 SFTP 크기 비교와 SSH MAC이 대신한다. 도착한 파일이 로컬 파일과 같다는 것이 보장되므로, SQLite가 아닌 파일·WAL·날짜 불일치는 Airflow가 로컬에서 검사한 결과가 서버에서 검사한 결과와 같다. 보내는 쪽이 막지 못하는 것은 서버 코드가 기대하는 스키마와 빌더가 어긋나는 경우 하나다. 평소 업로드는 모두 미래 날짜라 그 날짜가 오기 전에는 아무도 파일을 읽지 않는다. 그래서 rename 뒤에 확인해도 반영 전에 확인한 것과 효과가 같고, 문제가 보이면 그 날짜 전에 다시 올리면 된다. 반영 즉시 사용자에게 보이는 경우는 오늘 날짜 핫픽스뿐이고, 사람이 직접 재시작까지 하는 드문 작업이라 그 자리에서 확인한다. A는 이 드문 경우 하나를 위해 admin 쓰기 API와 테스트를 다시 들인다. C는 스키마 불일치를 그 날짜 게임에서야 알게 된다. 올린 뒤 확인은 서버의 실제 조회 쿼리로 quiz 행과 rank 1 행을 읽는 `GET /admin/quizzes`(Dec-23)로 하고, Airflow는 응답의 정답이 자기가 만든 정답과 같은지 비교한다. 이 비교로 날짜를 잘못 붙여 올린 경우도 드러난다. 2026-12-18 사용자가 B로 확정했다
+영향: Dec-11 대체. Airflow 업로드 전 검증(한글, 정답 제외, 단어 수 ≥ `max_rank`, rank 1..N 연속, WAL 아님, quiz 행 날짜 = 파일 이름 날짜)과 업로드 뒤 GET 비교. 서버의 `validate_quiz_file`은 만들지 않는다. 기존 `validator.validate_quiz`는 Phase 2에서 지운다
+상태: active
+
+### Dec-23. 파일 조회는 `GET /admin/quizzes`로 새로 두고, `DELETE /admin/quizzes/{date}`는 없앤다
+영향도: local · 출처: ai-suggested
+
+문제: Redis를 쓰던 정답 조회·삭제 API를 SFTP 직접 업로드(Dec-21)에 맞춰 어떻게 할 것인가(Dec-16을 다시 정한다)
+옵션
+  경로: (A) 새 경로 `GET /admin/quizzes` (B) `GET /admin/quizzes/answers`를 그대로 두고 파일을 읽게만 바꾼다
+  삭제: (가) 없애고 SFTP `remove`로 지운다 (나) Dec-16대로 파일 기반으로 유지한다
+  Redis 퀴즈 key가 사라졌는지 확인: (1) Phase 3에서 SSH로 `redis-cli --scan --pattern 'quiz:*'` (2) Redis를 읽는 옛 GET을 Phase 3까지 남긴다
+선택: A, 가, 1
+근거: 새 GET은 정답만이 아니라 날짜별 quiz 행(정답·tag·설명)을 돌려주고, 파일이 읽히는지 확인하는 역할(Dec-22)도 하므로 `answers`라는 이름이 맞지 않는다. `/admin/quizzes`는 날짜별 퀴즈 목록이라는 뜻이다. 1단계 동안 옛 JSON `PUT /admin/quizzes`와 경로가 같지만 메서드가 달라 겹치지 않는다. 경로를 나누면 1단계 동안 옛 `GET /admin/quizzes/answers`(Redis)와 새 GET(파일)이 함께 있을 수 있다. Airflow는 옛 GET으로 Redis에 이미 등록된 정답을 받아 같은 정답으로 `.db`를 만들고(Dec-15), 새 GET으로 올린 파일을 확인한다. 옛 GET은 Redis 퀴즈 코드와 함께 Phase 2에서 지운다. B는 1단계에 Redis 조회와 파일 조회를 함께 둘 수 없다. DELETE는 SSH 없이 지우려고 남긴 API였는데(Dec-16), Airflow가 이미 SSH를 쓰므로 업로드와 같은 SFTP로 지우면 파일 쓰기 경로가 하나로 모인다. 미래 날짜만 지운다는 규칙(Dec-16의 (나))은 Airflow가 지킨다. Redis 확인은 (1)이 `scores`·`ranking` key까지 모두 보여준다. (2)는 `quiz:index`에 있는 정답 key만 보여서 다른 key가 남아도 모르고, Phase 3에서 배포가 한 번 더 필요하다. 2026-12-18 사용자가 A, 가, 1을 골랐다. GET의 세부 동작(어제 이후 날짜 파일만 읽기, 응답 모양을 옛 GET과 같은 `{date: {word, tag, description}}`로 두기, 읽지 못하는 파일이 있으면 그 날짜를 담아 500을 돌려주기)은 제가 고른 사항이다(ai-selected, 이 항목만)
+영향: Dec-16 대체. admin 라우터·서비스에 파일 기반 `read_quizzes`(Phase 1), 옛 `read_all_answers`·`delete_quiz`·`validate_delete_date`·`fetch_all_answers` 삭제(Phase 2), Airflow DAG의 확인·삭제 처리, Phase 3 완료 기준
+상태: active
+
+### Dec-24. 퀴즈 디렉터리는 SSH 사용자 소유로 미리 만들고, 컨테이너에는 읽기 전용으로 mount한다
+영향도: local · 출처: ai-selected
+
+문제: 앱이 아니라 SSH 사용자가 파일을 쓰게 되면서(Dec-21) `quiz-data/`의 소유권과 mount를 어떻게 둘 것인가(Dec-17을 다시 정한다)
+옵션
+  (A) 위치는 Dec-17대로 `./quiz-data:/data/quizzes`. 호스트에서 SSH 사용자 소유로 미리 만들고, 컨테이너 mount는 `:ro`
+  (B) Dec-17대로 root 소유·읽기 쓰기 mount를 두고, SFTP 사용자에게 쓰기 권한을 따로 준다
+선택: A
+근거: 앱은 퀴즈 파일에 쓰지 않으므로 `:ro`가 실제 동작과 맞고, 앱 버그로 파일이 바뀌는 일을 막는다. 디렉터리가 없을 때 docker가 만들면 root 소유가 되어 SFTP로 쓸 수 없으므로 배포 전에 만들어 둔다. 파일이 SSH 사용자 소유가 되어 Dec-14의 cron도 `sudo` 없이 그 사용자의 crontab에 둘 수 있다. 실패한 업로드의 `.tmp`도 같은 cron(`-type f -mtime +30`)이 지운다. B는 쓰지 않는 쓰기 권한을 앱에 남기고, root 소유 디렉터리에 다른 사용자의 쓰기를 허용하는 설정이 따로 든다
+영향: Dec-17 대체(위치·파일 이름은 그대로). `docker-compose.yml` mount에 `:ro`, 서버 준비 절차(`mkdir quiz-data`와 소유권), Dec-14 crontab 위치. 2026-12-18 사용자 지적으로 컨테이너 경로를 `quiz_dir` 환경변수 대신 로그 경로처럼 코드 상수(`common/quiz_db.py`의 `QUIZ_DIR`)로 둔다. 환경마다 달라지는 값이 아니고 mount 대상과 짝을 이루는 값이다
 상태: active

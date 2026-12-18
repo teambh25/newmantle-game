@@ -1,8 +1,8 @@
 # 퀴즈 SQLite 파일 설정 규칙
 
-퀴즈 데이터는 날짜마다 SQLite 파일(`YYYY-MM-DD.db`) 하나에 들어 있다. Airflow가 파일을 만들어 업로드하고, 서버는 받아서 읽기만 한다. 파일을 만들 때와 읽을 때의 설정을 정리한다.
+퀴즈 데이터는 날짜마다 SQLite 파일(`YYYY-MM-DD.db`) 하나에 들어 있다. Airflow가 파일을 만들어 SFTP로 서버의 퀴즈 디렉터리에 올리고, 서버는 읽기만 한다. 파일을 만들 때, 올릴 때, 읽을 때의 설정을 정리한다.
 
-> 2단계 배포 전까지 game은 아직 Redis의 퀴즈를 읽는다. 업로드 규칙은 1단계부터, 읽기 규칙은 2단계부터 적용된다.
+> 2단계 배포 전까지 game은 아직 Redis의 퀴즈를 읽는다. 업로드 규칙과 `GET /admin/quizzes`는 1단계부터, game 읽기 규칙은 2단계부터 적용된다.
 
 ## 전제
 - 퀴즈 파일은 한 번 만들면 내용이 바뀌지 않는다. 고칠 때는 파일을 통째로 새로 만들어 교체한다
@@ -36,16 +36,19 @@ PRAGMA user_version = 1;
   - `OFF`와 `DELETE`는 헤더를 rollback 모드로 두므로 괜찮다
 - rank 인덱스는 insert를 마친 뒤 만든다. 행마다 인덱스를 고치는 것보다 빠르다
 - 스키마를 바꾸면 `user_version`을 올리고 서버와 함께 배포한다
-- 업로드 전 검증(Airflow 쪽): 단어가 모두 한글인지, 정답이 `scores`에 없는지, 단어 수가 `max_rank` 이상인지, rank가 1..N으로 이어지는지, `journal_mode`가 WAL이 아닌지
+- 업로드 전 검증(Airflow 쪽): 단어가 모두 한글인지, 정답이 `scores`에 없는지, 단어 수가 `max_rank` 이상인지, rank가 1..N으로 이어지는지, `journal_mode`가 WAL이 아닌지, quiz 행의 날짜가 파일 이름의 날짜와 같은지
+  - 서버는 반영 전에 검사하지 않는다. 도착한 파일은 로컬 파일과 같으므로(크기 확인, SSH MAC) 로컬 검사로 충분하다
 
-## 업로드를 받을 때 (서버)
-- 요청마다 다른 임시 파일 이름(`YYYY-MM-DD.db.<uuid>.tmp`)으로 퀴즈 디렉터리에 쓴다
-- 검증은 두 가지만 한다
-  - 받은 바이트 수가 `Content-Length`와 같은지
-  - `mode=ro`로 열어 game이 쓰는 쿼리로 정답 행(`quiz`)과 rank 1 행을 읽을 수 있는지, `quiz.date`가 URL 날짜와 같은지. 확인한 뒤 바로 닫는다
-  - 잘린 파일은 바이트 수가, SQLite가 아닌 파일·스키마 불일치·WAL에 남은 빈 테이블·다른 날짜 퀴즈는 읽기 확인이 막는다. 나머지 내용 검증은 Airflow가 한다
-- 통과하면 `os.replace`로 `YYYY-MM-DD.db`에 덮어쓴다. 실패하면 임시 파일만 지우고 기존 파일은 그대로 둔다
-- 이미 열린 연결은 교체 전의 파일을 계속 읽는다. 오늘 파일을 교체했다면 앱을 재시작해야 반영된다
+## 파일을 올릴 때 (Airflow, SFTP)
+- 날짜: 과거 날짜는 올리지 않는다. 오늘 날짜는 핫픽스로만 올린다
+- 같은 퀴즈 디렉터리에 요청마다 다른 이름(`YYYY-MM-DD.db.<uuid>.tmp`)으로 `put(confirm=True)` 한다. `confirm=True`가 원격 파일 크기를 로컬 파일과 비교한다
+  - 같은 디렉터리에 둬야 rename이 원자적이다
+- `posix_rename`으로 `YYYY-MM-DD.db`에 덮어쓴다
+  - SFTP 기본 `rename`은 대상 파일이 있으면 실패한다. 같은 날짜를 다시 올릴 수 있게 OpenSSH 확장(`posix-rename@openssh.com`)을 쓴다
+- 실패하면 임시 파일만 지우고 기존 파일은 그대로 둔다
+- 올린 뒤 `GET /admin/quizzes`를 불러, 응답의 정답이 만든 정답과 같은지 비교한다. 이 API는 game과 같은 쿼리로 quiz 행과 rank 1 행을 읽으므로 스키마가 어긋난 파일도 여기서 드러난다
+- 이미 열린 연결은 교체 전의 파일을 계속 읽는다. 오늘 파일을 교체했다면 같은 SSH 연결로 `docker-compose restart fastapi`를 실행한다
+- 퀴즈 디렉터리(`<repo>/quiz-data`)는 SSH 사용자 소유이고, fastapi 컨테이너에는 `:ro`로 mount된다
 
 ## 파일을 읽을 때 (서버 game)
 
@@ -65,5 +68,5 @@ sqlite3.connect(f"file:{path}?mode=ro&immutable=1", uri=True)
   - 자주 읽는 페이지는 OS page cache가 들고 있다. 1GB 서버에서 수치를 키우면 오히려 메모리를 뺏긴다
 
 ## 파일 삭제
-- 호스트 cron이 업로드 후 30일이 지난 파일을 지운다: `find <repo>/quiz-data -type f -mtime +30 -delete`
-- 수동 삭제는 `DELETE /admin/quizzes/{date}`로 미래 날짜만 지운다. 오늘·어제 파일은 worker가 열어 두고 있을 수 있다
+- SSH 사용자의 cron이 업로드 후 30일이 지난 파일을 지운다: `find <repo>/quiz-data -type f -mtime +30 -delete`. 실패한 업로드의 `.tmp`도 함께 지워진다
+- 수동 삭제는 SFTP `remove`로 미래 날짜만 지운다. 오늘·어제 파일은 worker가 열어 두고 있을 수 있다

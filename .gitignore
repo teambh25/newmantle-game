@@ -6,6 +6,7 @@
 !*/logs/.gitkeep
 proxy/certbot
 *.rdb
+quiz-data/
 
 # Byte-compiled / optimized / DLL files
 __pycache__/

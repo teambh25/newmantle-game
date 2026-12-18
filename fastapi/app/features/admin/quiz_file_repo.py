@@ -53,7 +53,7 @@ def _read_quiz(quiz_dir: Path, date: datetime.date) -> QuizFileContent:
     try:
         with open_readonly(quiz_dir / quiz_file_name(date)) as conn:
             return QuizFileContent(
-                quiz=read_quiz_row(conn), rank_one=read_word_by_rank(conn, 1)
+                quiz=read_quiz_row(conn, date), rank_one=read_word_by_rank(conn, 1)
             )
     except sqlite3.DatabaseError as e:
         # Not a SQLite database, or the schema does not match the game queries.

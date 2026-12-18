@@ -12,9 +12,7 @@ from app.features.common.quiz_db import QuizRow
 
 
 def _quiz(date: datetime.date) -> QuizRow:
-    return QuizRow(
-        date=date.isoformat(), word=f"정답{date.day}", tag="랜덤", description="설명"
-    )
+    return QuizRow(answer=f"정답{date.day}", tag="랜덤", description="설명")
 
 
 def _readable(date: datetime.date) -> QuizFileContent:

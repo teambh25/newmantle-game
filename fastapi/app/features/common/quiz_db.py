@@ -1,9 +1,11 @@
 """Shared access to per-date quiz SQLite files (`YYYY-MM-DD.db`).
 
 Each file holds one quiz built outside this app:
-- `scores(word PRIMARY KEY, score, rank)` with a UNIQUE index on rank (1..N);
-  the answer word is not in it.
-- `quiz(date, word, tag, description)` with a single row.
+- `scores(word PRIMARY KEY, score, rank)`: rank runs 1..max_rank and is NULL
+  beyond it, so the file decides how many ranks are revealed. The answer word
+  is not in it.
+- `quiz(date PRIMARY KEY, answer, tag, description)`: the quiz of the date in
+  the file name.
 
 The admin quiz list and the game read through the same queries, so a file
 that the admin list can read is readable by the game.
@@ -19,14 +21,13 @@ from pathlib import Path
 # `quiz-data/` here read-only; the builder uploads files into it over SFTP.
 QUIZ_DIR = Path("/data/quizzes")
 
-SELECT_QUIZ_SQL = "SELECT date, word, tag, description FROM quiz"
+SELECT_QUIZ_SQL = "SELECT answer, tag, description FROM quiz WHERE date = ?"
 SELECT_WORD_BY_RANK_SQL = "SELECT word, score FROM scores WHERE rank = ?"
 
 
 @dataclass(frozen=True)
 class QuizRow:
-    date: str
-    word: str
+    answer: str
     tag: str
     description: str
 
@@ -47,8 +48,10 @@ def parse_quiz_file_date(name: str) -> datetime.date | None:
         return None
 
 
-def read_quiz_row(conn: sqlite3.Connection) -> QuizRow | None:
-    row = conn.execute(SELECT_QUIZ_SQL).fetchone()
+def read_quiz_row(conn: sqlite3.Connection, date: datetime.date) -> QuizRow | None:
+    # Filtering by date also hides a row built for another date, so a file
+    # uploaded under the wrong name reads as having no quiz.
+    row = conn.execute(SELECT_QUIZ_SQL, (date.isoformat(),)).fetchone()
     return QuizRow(*row) if row else None
 
 
@@ -58,5 +61,7 @@ def read_word_by_rank(conn: sqlite3.Connection, rank: int) -> tuple[str, float] 
 
 def open_readonly(path: Path) -> closing[sqlite3.Connection]:
     # mode=ro also prevents creating an empty database when the path is missing.
-    uri = f"{path.resolve().as_uri()}?mode=ro"
+    # immutable=1 skips locking and change detection: files are never modified
+    # in place, only replaced by renaming a new file over them.
+    uri = f"{path.resolve().as_uri()}?mode=ro&immutable=1"
     return closing(sqlite3.connect(uri, uri=True))

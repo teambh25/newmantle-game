@@ -61,7 +61,7 @@ class AdminService:
             if content.rank_one is None:
                 raise exc.QuizInconsistentError(f"Quiz file {date} has no rank 1 word")
             answers[date] = schemas.Answer(
-                word=content.quiz.word,
+                word=content.quiz.answer,
                 tag=content.quiz.tag,
                 description=content.quiz.description,
             )

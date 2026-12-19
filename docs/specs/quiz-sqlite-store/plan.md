@@ -71,7 +71,7 @@
   - `game/repository.py`: worker별 `{date: (conn, answer)}` 캐시. 그 날짜의 첫 요청에서 `open_readonly`(`mode=ro&immutable=1`, mmap 64MB)로 열고, 새 날짜를 열 때 오늘·어제가 아닌 연결을 닫는다. 무효화 로직은 두지 않는다
   - `game/v2/service.py`: guess·hint·give_up에 표시 규칙 적용. 응답 형식은 그대로. NULL rank는 -1, 파일에 없는 rank의 hint는 도메인 예외 → 라우터가 422 `Invalid hint request` (Dec-26)
   - `configs.max_rank`와 hint 라우터의 `Path(le=max_rank)`를 지운다(`ge=0`은 남김). `docs/api/game-v2.md`의 rank 범위 422 본문을 고친다 (Dec-26)
-  - 지운다: 옛 `PUT /admin/quizzes`, `GET /admin/quizzes/answers`, `DELETE /admin/quizzes/{date}`, `QuizBuilder`, `RedisQuizData`, `validator.validate_quiz`·`validate_delete_date`, Redis 퀴즈 key 코드(`fetch_all_answers` 포함), Nginx `location = /admin/quizzes`
+  - 지운다: 옛 `PUT /admin/quizzes`, `GET /admin/quizzes/answers`, `DELETE /admin/quizzes/{date}`, `QuizBuilder`, `RedisQuizData`, `Validator` 클래스 전체(`validate_quiz`·`validate_delete_date`·`validate_deleted_cnt`)와 DI 연결(`get_admin_service`의 `validator` 인자), `test_admin_validator.py` (Dec-28), Redis 퀴즈 key 코드(`fetch_all_answers` 포함), Nginx `location = /admin/quizzes`
 - 완료 기준
   - 테스트 통과(guess 적중·정답·없는 단어·공개 범위 밖 단어, hint 0과 rank·범위 밖 rank 422, give_up, 파일 없는 날짜, 표시 규칙, 연결 정리)
   - prod 전환 직후 guess·hint·give_up이 Redis 때와 같은 응답을 준다(같은 날짜 샘플 비교)

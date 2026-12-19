@@ -349,3 +349,15 @@
 근거: Dec-19는 `cache_size`와 `mmap_size`를 함께 "1GB 서버에서 키우면 손해"로 묶었지만, 이 이유는 `cache_size`에만 맞는다. `cache_size`는 OS page cache에 있는 페이지를 연결마다 힙에 한 벌 더 복사하고, mmap은 page cache를 그대로 매핑해 복사도 중복도 없다. `mmap_size` 기본값은 0이라 켜야 동작한다(로컬 SQLite 3.37.2와 테스트 컨테이너에서 확인). 로컬 측정(2026-12-19, 합성 38만 단어 10.1MB, page cache에 올린 상태, 3~5회 중앙값)에서 PK 조회는 A 3.71μs, B 2.84μs, C 2.87μs였고, 연결 하나가 전체 페이지를 읽은 뒤 힙은 A +2.8MB, B +11.1MB, C +1.1MB 늘었다. 3배(114만 단어, 30.5MB)에서는 A 3.98μs, B 3.08μs, C 3.06μs, 힙은 A +5.1MB, B +34.4MB, C +3.4MB였다. B는 속도가 C와 같으면서 연결마다 파일 크기만큼 힙을 써서, worker 2개 × 연결 2개(오늘·어제)면 3배 풀에서 약 140MB가 된다. 파일 10.1MB 기준 SQLite cache(약 500페이지)는 내부 노드 19페이지는 늘 담지만 리프 2,460페이지 중 약 20%만 담아, A에서는 대부분의 조회가 page cache에서 리프 한 장을 복사한다. 이 복사가 C에서 줄어드는 약 0.8μs다. 요청 전체에 비하면 작은 이득이지만 메모리 비용이 없다. `mmap_size`는 할당량이 아니라 상한이다. 256MB로 설정해도 매핑은 파일 크기(10.2MB)만 잡혔고 힙은 늘지 않았다. D와 C는 실제 메모리가 같은데, 1GB 서버에서 숫자가 덜 오해를 사고 3배 풀(약 30MB)까지 전부 매핑되는 C를 골랐다. 상한을 넘는 부분은 원래대로 `pread`로 읽혀 동작이 틀어지지 않는다. 위험은 매핑된 파일을 그 자리에서 자르면 worker가 `SIGBUS`로 죽는다는 것이다. Python에서 이 신호는 요청 단위 예외로 바꿀 수 없다. 하지만 교체는 rename으로만 하고(Dec-21) 컨테이너 mount는 `:ro`라서(Dec-24), 임시 이름을 거치지 않고 최종 이름에 직접 `put`하는 실수나 디스크 읽기 오류에서만 생긴다. 이때는 mmap이 없어도 그 날짜 조회가 실패하므로, 차이는 장애가 "요청마다 500"이냐 "worker 재시작"이냐뿐이다. 2026-12-19 사용자가 mmap을 켜자고 제안했고 64MB를 골랐다
 영향: Dec-19의 읽기 쪽 대체. `common/quiz_db.py`의 `open_readonly`(`MMAP_SIZE`)라 `GET /admin/quizzes`와 Phase 2 game 연결 캐시 모두에 적용된다. Phase 2 연결 캐시는 `open_readonly`로 열어야 한다. `docs/rules/quiz-sqlite.md`의 읽기 규칙. 단어 풀이 3배를 넘게 커지면 `MMAP_SIZE`를 다시 본다
 상태: active
+
+### Dec-28. admin `Validator` 클래스는 Phase 2에서 지우고, 남는 검사는 service 안에 둔다
+영향도: local · 출처: ai-suggested
+
+문제: Phase 2에서 옛 PUT·DELETE를 지운 뒤에도 admin `Validator` 클래스를 유지할 것인가
+옵션
+  (A) 유지하고 `read_quizzes`의 누락 검사(quiz 행, rank 1 행)를 `validate_quiz_file`로 옮긴다
+  (B) Phase 2에서 클래스를 지우고, 남는 검사는 지금처럼 service 안에 둔다
+선택: B
+근거: `Validator`는 `6c18ee0`(2025-10-01)에서 커진 `AdminService`의 무거운 입력 검증(날짜, 한글, 정답 포함, 단어 수, 38만 단어 스캔)을 떼어 내고 따로 테스트하려고 만들었다. 그 검증은 Dec-22로 Airflow로 갔고, Phase 2에서 `validate_quiz`·`validate_delete_date`·`validate_deleted_cnt`와 생성자의 `max_rank`(Dec-26)·`today`가 모두 쓸 곳을 잃는다. A는 상태 없는 클래스에 `if` 두 개짜리 메서드 하나를 남기려고 DI 연결과 생성자 인자를 유지하고, 테스트도 이미 service 단위 테스트(stub repo)로 확인하는 것을 옮기기만 한다. 프로젝트에서 규칙이 한두 개인 곳은 service 안에 둔다(game `_validate_date`, stats `start_date > end_date`). Phase 2의 "없는 rank의 hint는 422"(Dec-26)도 같은 기준으로 game service 안에 둔다. 2026-12-20 사용자가 B를 골랐다
+영향: Phase 2 삭제 목록(`Validator`, DI 연결, `test_admin_validator.py`). `app/utils`의 `is_past`·`is_today`·`is_hangul_string`은 `Validator`만 부르므로 함께 쓸 곳이 없어지는지 Phase 2에서 확인한다
+상태: active

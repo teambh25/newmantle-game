@@ -8,7 +8,7 @@
   - 원인은 확정하지 못했다. 후보는 스왑 압박, 등록 요청의 파싱·빌드가 이벤트 루프를 막는 것, AOF rewrite다. 이 설계는 세 후보를 모두 없앤다. 업로드가 앱 프로세스를 거치지 않고(SFTP), Redis에 대용량 쓰기가 없으며, 퀴즈 데이터가 Redis 메모리에서 빠진다
 - 측정 (2026-12-18)
   - prod: `quiz:{date}:scores` 하나가 약 26.4MiB이고 Redis `used_memory` 173.5MiB의 대부분이 퀴즈 데이터다. `Swap 590Mi used`, redis-server 스왑 137MiB, uvicorn worker 2개가 각각 스왑 약 120MiB다
-  - 로컬: 38만 단어 `.db`는 약 19MB, 빌드 1.85s다. 단어 조회는 SQLite 직접 호출 4.9μs, Redis pipeline 115μs다(Dec-9). 요청마다 새로 열면 90μs다(Dec-13)
+  - 로컬: 38만 단어 `.db`는 약 10MB다(`scores` `WITHOUT ROWID`와 rank 부분 인덱스 적용 뒤, Dec-25·Dec-26. 적용 전 약 19MB, 빌드 1.85s). 단어 조회는 SQLite 직접 호출 4.9μs, Redis pipeline 115μs다(Dec-9). mmap을 켜면 약 3μs다(Dec-27). 요청마다 새로 열면 90μs다(Dec-13)
   - 사용 패턴: 전체 어휘 384,310개 중 하루 유효 단어는 평균 약 1.3만 개, guess의 약 10%는 없는 단어다. PK 조회라 없는 단어도 같은 비용이다
 - 외부 제약
   - 서버 한 대(2 vCPU / 1GB RAM)에 FastAPI(Uvicorn worker 2개), Redis, Nginx가 함께 돈다
@@ -91,6 +91,20 @@
 ## 4. Verification
 - 테스트 규칙은 `fastapi/tests/README.md`를 따른다
 - 각 Phase의 완료 기준
+- 예상 효과 (전환 전후 비교. "지금"은 prod 측정, 조회 시간은 로컬 측정)
+
+  | 항목 | 지금 | 예상 | 확인 방법 |
+  |---|---|---|---|
+  | 등록 중 게임 요청 실패 | 등록 7번 중 1~3번 500, 같은 초에 게임 Redis `TimeoutError` 수십 건, worker 재시작(2026-11-19, 2026-12-17) | 없음. 업로드가 앱과 Redis를 거치지 않는다 | 업로드 시간대(수·금·일 17:00 KST) 앱 로그의 `TimeoutError`·5xx 수, uvicorn worker 재시작 로그 |
+  | 등록 때 서버 작업 | worker 이벤트 루프 정지(파싱 0.9~2.3s + 빌드 2.3~6.5s), Redis 쓰기 6.7~14.0s, CPU 2%→85% | 앱 작업 없음. sshd가 날짜별 파일(약 10MB)을 디스크에 쓰는 것뿐이다 | 업로드 중 Oracle 콘솔 CPU, guess p99 |
+  | Redis 메모리 | `used_memory` 173.5MiB / `maxmemory` 256MiB, 대부분 퀴즈 7일 치(1일 `scores` 약 26.4MiB) | 퀴즈 key가 빠져 기록 key 수준으로 준다(약 170MiB 감소). `maxmemory` 초과로 쓰기가 실패할 위험도 사라진다 | Phase 3 뒤 `INFO memory` |
+  | 퀴즈 데이터가 차지하는 메모리 | Redis 안 약 170MiB, 커널이 회수할 수 없다 | OS page cache 약 20MB(오늘·어제 파일 2개, worker끼리 공유, 회수 가능). worker 힙은 연결당 약 1MB (Dec-27) | `fincore`나 `vmtouch`로 퀴즈 파일 cache 상태, worker RSS |
+  | 스왑 | 590MiB 사용(redis-server 137MiB, worker 각각 약 120MiB) | 준다. 얼마나 줄지는 예측하지 않는다. worker 스왑에는 퀴즈와 무관한 부분도 있다 | `free -h`, 프로세스별 `VmSwap` |
+  | guess 단어 조회 | Redis pipeline 약 115μs(네트워크 왕복 포함) | 약 3μs(SQLite 직접 호출, mmap). 요청 전체 시간에서는 작은 차이다 | guess p99가 나빠지지 않는다 |
+  | AOF rewrite | 대용량 퀴즈 쓰기가 AOF를 키운다(2026-12-17 rewrite 85초) | 퀴즈 쓰기가 없어 AOF 크기와 rewrite 시간이 준다 | `INFO persistence`의 `aof_current_size`, rewrite 소요 시간 |
+  | 새로 생기는 비용: 디스크 | 없음 | 파일 약 10MB × 30일 보관 ≈ 300MB. 단어가 3배로 늘면 약 900MB | `du -sh quiz-data` |
+
+  - 원인은 확정하지 못했다(Context). 첫 줄의 실패가 사라지면 세 후보(스왑 압박, 이벤트 루프 정지, AOF rewrite) 중 무엇이었든 이 설계로 없어진 것으로 본다. 남아 있으면 퀴즈 등록 밖에 다른 원인이 있다는 뜻이라 다시 조사한다
 - 배포 후 관찰
   - guess p99와 느린 조회(1ms 초과) 횟수. 나빠지면 Dec-9의 `to_thread`로 바꾼다
   - SFTP 업로드 중 guess p99가 평소와 같다(업로드가 앱을 거치지 않으므로 디스크 쓰기 영향만 본다)

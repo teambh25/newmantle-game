@@ -3,7 +3,7 @@
 
 ## 1. Context
 - 배경
-  - 지금은 Airflow가 `PUT /admin/quizzes`로 7일 치를 Redis에 바로 등록한다. 등록하는 동안 게임 요청에서 Redis `TimeoutError`가 나고 worker가 멈춘다. 경과는 `docs/todo/quiz-upsert-load.md`, 로그는 같은 폴더의 `logs.md`에 있다
+  - 지금은 Airflow가 `PUT /admin/quizzes`로 7일 치를 Redis에 바로 등록한다. 등록하는 동안 게임 요청에서 Redis `TimeoutError`가 나고 worker가 멈춘다. 로그는 같은 폴더의 `logs.md`에 있다
   - 1만 개 단위 청킹(`1d194c2`)을 적용한 뒤에도 같은 증상이 다시 났다(2026-11, 2026-12-17)
   - 원인은 확정하지 못했다. 후보는 스왑 압박, 등록 요청의 파싱·빌드가 이벤트 루프를 막는 것, AOF rewrite다. 이 설계는 세 후보를 모두 없앤다. 업로드가 앱 프로세스를 거치지 않고(SFTP), Redis에 대용량 쓰기가 없으며, 퀴즈 데이터가 Redis 메모리에서 빠진다
 - 측정 (2026-12-18)

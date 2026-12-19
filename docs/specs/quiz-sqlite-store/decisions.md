@@ -246,7 +246,7 @@
 선택: B
 근거: 서버는 퀴즈 파일에 쓰지 않고, Airflow는 임시 파일에 한 번만 쓴다. 빌드가 실패하면 파일을 지우고 다시 만들면 되므로 롤백할 일이 없어 journal이 필요 없다. 계약에 필요한 조건은 "WAL이 아님"뿐이고 OFF와 DELETE 모두 헤더를 rollback 모드로 둔다. C는 WAL 설정이 헤더에 남아 받는 쪽도 WAL로 열리고, `immutable=1` 연결은 `-wal` 파일을 보지 않아 checkpoint되지 않은 데이터가 사라진다. WAL의 장점인 읽기·쓰기 동시성도 쓰기가 없는 서버에서는 의미가 없다. 읽기 쪽 `cache_size`, `mmap_size`는 1GB 서버에서 키우면 손해라 기본값을 쓴다. 2026-12-18 사용자가 OFF를 골랐다
 영향: `.db` 계약(plan Context), Airflow 빌더와 업로드 전 검증(Dec-11의 `journal_mode=DELETE` 확인은 "WAL 아님" 확인으로 읽는다), `docs/rules/quiz-sqlite.md`
-상태: active
+상태: superseded by Dec-27 (읽기 쪽 `cache_size`·`mmap_size`만. 빌드 설정과 WAL 금지는 유효)
 
 ### Dec-20. 업로드 API는 `Content-Length`를 필수로 받고, 응답은 옛 `PUT`과 같은 `{date: answer}` 모양으로 둔다
 영향도: local · 출처: ai-selected
@@ -334,4 +334,18 @@
 선택: B
 근거: 몇 위까지 공개할지는 퀴즈 설정이라 퀴즈를 만드는 쪽에 두는 것이 맞다. A는 같은 값을 서버 환경변수와 Airflow가 따로 알아야 하고, 바꿀 때 서버도 다시 배포해야 한다. B는 기준이 파일 하나라 어긋날 수 없고, 날짜마다 다른 값도 쓸 수 있다. 퀴즈 로직(단어, 점수, 순위, 공개 범위)은 Airflow와 파일이, 게임 로직(정답 판정, 반올림, 범위 밖 -1 표시, 초성 힌트, 날짜 접근 규칙)은 서버가 맡도록 경계를 분명히 한다. B는 범위 밖 hint 요청도 DB 조회를 거치지만, 프론트가 정상 동작하면 그런 요청은 거의 없고 지금 validation으로 걸러지는 수도 매우 적다. 조회는 부분 인덱스 탐색 한 번이다(`EXPLAIN QUERY PLAN`으로 인덱스 사용 확인). 부분 인덱스로 rank 인덱스가 max_rank 행만 담아 파일이 23.5MB → 17.9MB로 준다(합성 데이터). 범위 밖 hint의 상태 코드는 API 문서의 422를 유지하고, 본문만 FastAPI 기본 validation 형식에서 날짜 오류와 같은 `{"detail": "Invalid hint request"}`로 바뀐다. 2026-12-19 사용자가 B와 422 유지를 골랐다
 영향: Dec-10의 rank 부분을 대체한다(원본 1..N → 1..max_rank, 나머지 NULL. 반올림·초성 힌트는 그대로 서버). Dec-6의 rank 인덱스는 부분 인덱스가 된다. Phase 2: `configs.max_rank`와 `Path(le=max_rank)` 제거, game service가 NULL을 -1로 표시하고 없는 rank를 도메인 예외로 내기, `docs/api/game-v2.md`의 422 본문 갱신. 1단계 동안 옛 Redis 빌더·validator는 `configs.max_rank`를 계속 쓴다. Airflow 업로드 전 검증: rank가 1..max_rank로 이어지고 나머지는 NULL인지
+상태: active
+
+### Dec-27. 읽기 연결은 `mmap_size`를 64MB로 켜고, `cache_size`는 기본값으로 둔다
+영향도: local · 출처: user-suggested
+
+문제: 서버가 퀴즈 파일을 읽을 때 SQLite cache와 mmap을 어떻게 설정할 것인가(Dec-19의 읽기 쪽을 다시 정한다)
+옵션
+  (A) Dec-19대로 기본값(`cache_size` 약 2MB, `mmap_size` 0)
+  (B) `cache_size`를 파일보다 크게(64MB), mmap은 끈다
+  (C) `mmap_size` 64MB, `cache_size` 기본값
+  (D) `mmap_size` 256MB, `cache_size` 기본값
+선택: C
+근거: Dec-19는 `cache_size`와 `mmap_size`를 함께 "1GB 서버에서 키우면 손해"로 묶었지만, 이 이유는 `cache_size`에만 맞는다. `cache_size`는 OS page cache에 있는 페이지를 연결마다 힙에 한 벌 더 복사하고, mmap은 page cache를 그대로 매핑해 복사도 중복도 없다. `mmap_size` 기본값은 0이라 켜야 동작한다(로컬 SQLite 3.37.2와 테스트 컨테이너에서 확인). 로컬 측정(2026-12-19, 합성 38만 단어 10.1MB, page cache에 올린 상태, 3~5회 중앙값)에서 PK 조회는 A 3.71μs, B 2.84μs, C 2.87μs였고, 연결 하나가 전체 페이지를 읽은 뒤 힙은 A +2.8MB, B +11.1MB, C +1.1MB 늘었다. 3배(114만 단어, 30.5MB)에서는 A 3.98μs, B 3.08μs, C 3.06μs, 힙은 A +5.1MB, B +34.4MB, C +3.4MB였다. B는 속도가 C와 같으면서 연결마다 파일 크기만큼 힙을 써서, worker 2개 × 연결 2개(오늘·어제)면 3배 풀에서 약 140MB가 된다. 파일 10.1MB 기준 SQLite cache(약 500페이지)는 내부 노드 19페이지는 늘 담지만 리프 2,460페이지 중 약 20%만 담아, A에서는 대부분의 조회가 page cache에서 리프 한 장을 복사한다. 이 복사가 C에서 줄어드는 약 0.8μs다. 요청 전체에 비하면 작은 이득이지만 메모리 비용이 없다. `mmap_size`는 할당량이 아니라 상한이다. 256MB로 설정해도 매핑은 파일 크기(10.2MB)만 잡혔고 힙은 늘지 않았다. D와 C는 실제 메모리가 같은데, 1GB 서버에서 숫자가 덜 오해를 사고 3배 풀(약 30MB)까지 전부 매핑되는 C를 골랐다. 상한을 넘는 부분은 원래대로 `pread`로 읽혀 동작이 틀어지지 않는다. 위험은 매핑된 파일을 그 자리에서 자르면 worker가 `SIGBUS`로 죽는다는 것이다. Python에서 이 신호는 요청 단위 예외로 바꿀 수 없다. 하지만 교체는 rename으로만 하고(Dec-21) 컨테이너 mount는 `:ro`라서(Dec-24), 임시 이름을 거치지 않고 최종 이름에 직접 `put`하는 실수나 디스크 읽기 오류에서만 생긴다. 이때는 mmap이 없어도 그 날짜 조회가 실패하므로, 차이는 장애가 "요청마다 500"이냐 "worker 재시작"이냐뿐이다. 2026-12-19 사용자가 mmap을 켜자고 제안했고 64MB를 골랐다
+영향: Dec-19의 읽기 쪽 대체. `common/quiz_db.py`의 `open_readonly`(`MMAP_SIZE`)라 `GET /admin/quizzes`와 Phase 2 game 연결 캐시 모두에 적용된다. Phase 2 연결 캐시는 `open_readonly`로 열어야 한다. `docs/rules/quiz-sqlite.md`의 읽기 규칙. 단어 풀이 3배를 넘게 커지면 `MMAP_SIZE`를 다시 본다
 상태: active

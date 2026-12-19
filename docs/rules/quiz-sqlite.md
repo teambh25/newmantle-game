@@ -61,8 +61,11 @@ PRAGMA user_version = 1;
 ## 파일을 읽을 때 (서버 game)
 
 ```python
-sqlite3.connect(f"file:{path}?mode=ro&immutable=1", uri=True)
+conn = sqlite3.connect(f"file:{path}?mode=ro&immutable=1", uri=True)
+conn.execute("PRAGMA mmap_size = 67108864")  # 64MB
 ```
+
+`common/quiz_db.py`의 `open_readonly`가 이 설정으로 연다. 파일을 열 때는 이 함수를 쓴다.
 
 - `mode=ro`: 읽기 전용으로 연다
 - `immutable=1`: 파일이 바뀌지 않는다고 가정한다. 잠금, journal 확인, 변경 감지를 모두 건너뛴다
@@ -71,9 +74,13 @@ sqlite3.connect(f"file:{path}?mode=ro&immutable=1", uri=True)
   - 그 날짜의 첫 요청에서 연다
   - 새 날짜를 열 때 오늘·어제가 아닌 연결은 닫는다. 열린 연결이 남아 있으면 파일을 지워도 디스크 공간이 반환되지 않는다
 - 요청 처리 중에 동기로 직접 호출한다. 연결을 다른 스레드에 넘기지 않는다
-- 나머지 PRAGMA(`cache_size`, `mmap_size` 등)는 기본값을 쓴다
-  - `cache_size` 기본값은 연결당 약 2MB이고, 연결은 최대 2개다
-  - 자주 읽는 페이지는 OS page cache가 들고 있다. 1GB 서버에서 수치를 키우면 오히려 메모리를 뺏긴다
+- `mmap_size = 64MB`: 파일을 OS page cache에서 바로 읽는다. 기본값은 0이라 꺼져 있다
+  - 할당량이 아니라 상한이다. SQLite는 파일 크기만큼만 매핑하고, 매핑된 페이지는 page cache를 공유하므로 힙이 늘지 않는다
+  - 끄면 SQLite cache에 없는 페이지를 page cache에서 한 장씩 복사한다. 켜면 이 복사가 없어져 조회가 약 0.8μs 빨라진다(로컬 측정)
+  - 64MB는 단어 풀이 3배(파일 약 30MB)로 커져도 전부 매핑된다. 넘는 부분은 원래대로 읽혀 동작은 같다
+  - 매핑된 파일을 그 자리에서 자르면 worker가 `SIGBUS`로 죽는다. 그래서 최종 이름에 직접 `put`하지 않고, 항상 임시 이름으로 올린 뒤 rename한다
+- `cache_size`는 기본값(연결당 약 2MB)을 쓴다
+  - 키우면 page cache에 이미 있는 페이지를 연결마다 힙에 한 벌 더 복사한다. mmap과 속도는 같고 메모리만 더 든다(3배 풀이면 연결당 약 34MB)
 
 ## 파일 삭제
 - SSH 사용자의 cron이 업로드 후 30일이 지난 파일을 지운다: `find <repo>/quiz-data -type f -mtime +30 -delete`. 실패한 업로드의 `.tmp`도 함께 지워진다

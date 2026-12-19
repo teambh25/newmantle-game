@@ -21,6 +21,12 @@ from pathlib import Path
 # `quiz-data/` here read-only; the builder uploads files into it over SFTP.
 QUIZ_DIR = Path("/data/quizzes")
 
+# Upper bound for memory-mapping a quiz file, not an allocation: SQLite maps
+# only the file's size (about 10MB now) and pages are shared with the OS page
+# cache, so mmap skips copying each page into SQLite's own cache. 64MB leaves
+# room for the word pool to grow about 3x; any part beyond it is read normally.
+MMAP_SIZE = 64 * 1024 * 1024
+
 SELECT_QUIZ_SQL = "SELECT answer, tag, description FROM quiz WHERE date = ?"
 SELECT_WORD_BY_RANK_SQL = "SELECT word, score FROM scores WHERE rank = ?"
 
@@ -63,5 +69,9 @@ def open_readonly(path: Path) -> closing[sqlite3.Connection]:
     # mode=ro also prevents creating an empty database when the path is missing.
     # immutable=1 skips locking and change detection: files are never modified
     # in place, only replaced by renaming a new file over them.
+    # Truncating a mapped file in place would kill the worker with SIGBUS;
+    # the rename-only replacement above rules that out.
     uri = f"{path.resolve().as_uri()}?mode=ro&immutable=1"
-    return closing(sqlite3.connect(uri, uri=True))
+    conn = sqlite3.connect(uri, uri=True)
+    conn.execute(f"PRAGMA mmap_size = {MMAP_SIZE}")
+    return closing(conn)

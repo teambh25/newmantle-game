@@ -58,6 +58,7 @@
   - [x] (2026-12-18) docker-compose mount를 `./quiz-data:/data/quizzes:ro`로 바꾼다 (Dec-24)
   - 옛 `GET /admin/quizzes/answers`(Redis)는 그대로 둔다. Airflow가 이미 등록된 정답을 받아 같은 정답으로 `.db`를 만드는 데 쓴다 (Dec-15, Dec-23)
   - [x] (2026-12-19) 스키마 갱신 반영: `quiz.answer` 열, `WHERE date = ?` 조회(다른 날짜의 행이 든 파일은 quiz 없음 → 500), `open_readonly`에 `immutable=1`, 테스트 픽스처를 계약 스키마로 (Dec-25)
+  - [x] (2026-12-19) `open_readonly`에 `mmap_size` 64MB. `cache_size`는 기본값 (Dec-27)
   - 서버 준비: 배포 전에 `quiz-data/`를 SSH 사용자 소유로 만든다 (Dec-24)
 - 완료 기준
   - 테스트 통과(`GET /admin/quizzes`: 정상 파일 목록, 어제보다 이전 파일 제외, quiz 행이나 rank 1 행이 없는 파일에서 500)
@@ -67,7 +68,7 @@
 - 진행: [ ] 대기
 - 목표: game이 파일을 읽고, Redis 퀴즈 쓰기와 조회 코드가 사라진다. 서버는 max_rank 설정을 갖지 않는다 (Dec-9, Dec-10, Dec-15, Dec-23, Dec-26)
 - 할 일
-  - `game/repository.py`: worker별 `{date: (conn, answer)}` 캐시. 그 날짜의 첫 요청에서 `mode=ro&immutable=1`로 열고, 새 날짜를 열 때 오늘·어제가 아닌 연결을 닫는다. 무효화 로직은 두지 않는다
+  - `game/repository.py`: worker별 `{date: (conn, answer)}` 캐시. 그 날짜의 첫 요청에서 `open_readonly`(`mode=ro&immutable=1`, mmap 64MB)로 열고, 새 날짜를 열 때 오늘·어제가 아닌 연결을 닫는다. 무효화 로직은 두지 않는다
   - `game/v2/service.py`: guess·hint·give_up에 표시 규칙 적용. 응답 형식은 그대로. NULL rank는 -1, 파일에 없는 rank의 hint는 도메인 예외 → 라우터가 422 `Invalid hint request` (Dec-26)
   - `configs.max_rank`와 hint 라우터의 `Path(le=max_rank)`를 지운다(`ge=0`은 남김). `docs/api/game-v2.md`의 rank 범위 422 본문을 고친다 (Dec-26)
   - 지운다: 옛 `PUT /admin/quizzes`, `GET /admin/quizzes/answers`, `DELETE /admin/quizzes/{date}`, `QuizBuilder`, `RedisQuizData`, `validator.validate_quiz`·`validate_delete_date`, Redis 퀴즈 key 코드(`fetch_all_answers` 포함), Nginx `location = /admin/quizzes`

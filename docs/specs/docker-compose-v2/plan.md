@@ -111,10 +111,10 @@
 - config hash: compose가 컨테이너에 붙이는 설정 요약값. 달라지면 컨테이너를 다시 만든다
 
 ## 7. Backlog
-- [~] (2026-12-21) 이미지 버전 고정: `docs/specs/image-version-pinning/`으로 옮겼다. 최신이 아니라 운영 버전 그대로 고정한다 (Dec-2)
+- [x] (2026-12-21) 이미지 버전 고정: `docs/specs/image-version-pinning/`으로 옮겼다. 최신이 아니라 운영 버전 그대로 고정한다 (Dec-2)
 - nginx `resolver 127.0.0.11`로 fastapi IP를 다시 조회하게 하기. 배포로 fastapi를 다시 만들 때도 같은 502 위험이 있다 (Dec-6)
 - 새 인스턴스에서 복구 절차를 한 번 실행해 `instance-recovery.md`의 `TODO`를 채우기 (Dec-1)
 - `docker-compose.yml`, `docker-compose.test.yml`의 `version: '3'` 삭제
 - [x] (2026-12-21) 커널 재부팅: 자동 업데이트로 설치된 `6.8.0-1071-oracle`을 적용하려고 공지 뒤 `sudo reboot`했다. 부팅 뒤 redis, nginx만 올라오고 fastapi, certbot은 멈춰 있어서 `sudo docker compose up -d --no-build`와 `restart nginx`로 올렸다. `uname -r`이 `6.8.0-1071-oracle`이고 서비스 동작 확인
-- [~] (2026-12-21) fastapi, certbot에 `restart: unless-stopped` 붙이기. 2026-12-21 재부팅에서 실제로 두 서비스가 올라오지 않았다. 메모리 부족, `docker.io` 자동 업그레이드, 예고 없는 재부팅 때 누가 직접 올릴 때까지 서비스가 끊긴다. `always`가 아니라 `unless-stopped`인 이유는 점검 때 직접 멈춘 상태를 재부팅 뒤에도 지키기 위해서다. `docker-compose.yml`은 고쳤고 서버 반영이 남았다
+- [x] (2026-12-21) fastapi, certbot에 `restart: unless-stopped` 붙이기. 2026-12-21 재부팅에서 실제로 두 서비스가 올라오지 않았다. 메모리 부족, `docker.io` 자동 업그레이드, 예고 없는 재부팅 때 누가 직접 올릴 때까지 서비스가 끊긴다. `always`가 아니라 `unless-stopped`인 이유는 점검 때 직접 멈춘 상태를 재부팅 뒤에도 지키기 위해서다. PR #10으로 서버에 반영했고 `docker inspect`에서 두 컨테이너가 `unless-stopped`로 나온다
 - redis `6379:6379`, fastapi `8080:5000` 포트 공개가 필요한지 검토. 컨테이너끼리는 Docker 네트워크로 통신하므로 호스트에 열 필요가 없다. Oracle 보안 목록에서 막혀 있는지 먼저 확인

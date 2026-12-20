@@ -28,7 +28,7 @@
 - 완료 기준: 로컬 prod 이미지의 `pip freeze`가 운영과 같고, 전체 테스트가 통과한다
 
 ### Phase 2. 서버 반영
-- 진행: [ ] 대기
+- 진행: [x] 완료 (2026-12-21. PR #10 merge 뒤 `up -d --build`. `restart nginx` 없이도 서비스가 동작했다)
 - 할 일 (트래픽이 적은 시간, 17:00~17:30 KST 피함)
   - 서버에 변경을 가져온다
   - `sudo docker compose up -d --build`. 고정된 버전으로 빌드하므로 서버 빌드가 안전하다
@@ -40,9 +40,9 @@
   - [x] prod 타깃 이미지의 `pip freeze`를 운영 값과 비교: 26개 모두 같음
   - [x] `docker compose -f docker-compose.test.yml run --rm fastapi-test`: 219 passed
 - 서버
-  - [ ] `sudo docker compose exec fastapi python --version` → 3.13.7
-  - [ ] `sudo docker compose exec fastapi pip freeze`가 `requirements.txt`의 버전과 같다
-  - [ ] 퀴즈 추측, 로그인 상태 통계 조회가 200
+  - [x] (2026-12-21) `sudo docker compose exec fastapi python --version` → 3.13.7
+  - [x] (2026-12-21) `sudo docker compose exec fastapi pip freeze`가 배포 전 운영 값과 26개 모두 같다
+  - [x] (2026-12-21) 서비스 동작 확인
 
 ## 5. Prerequisites
 - 서버에서 `pip freeze`, `python --version`을 실행할 수 있어야 한다 (완료)

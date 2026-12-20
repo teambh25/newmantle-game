@@ -383,6 +383,6 @@
   (A) Dec-21대로 Airflow가 오늘 날짜를 올린 뒤 재시작한다
   (B) Airflow는 로그로 알리기만 하고 사람이 재시작한다
 선택: B
-근거: 재시작이 필요한 것은 2단계 이후 오늘 파일 교체뿐이고, 사람이 Airflow producer를 `allow_today`로 직접 돌리는 드문 작업이라 그 자리에서 재시작하고 확인하면 된다. A는 1단계(game이 Redis를 읽어 재시작이 필요 없음)의 첫 업로드에서도 불필요한 재시작을 일으키고, Airflow가 SSH로 실행하는 셸 명령의 범위를 늘린다. Airflow 저장소(newmantle-quiz) `docs/specs/quiz-sqlite-upload/decisions.md` Dec-3에서 2026-12-20 사용자가 B를 골랐고, 이 문서는 그 결정에 맞춘다
+근거: 재시작이 필요한 것은 2단계 이후 오늘 파일 교체뿐이고, 사람이 Airflow `upsert_answer`(또는 `quiz_register_producer`)를 오늘 날짜로 직접 돌리는 드문 작업이라 그 자리에서 재시작하고 확인하면 된다. A는 1단계(game이 Redis를 읽어 재시작이 필요 없음)의 첫 업로드에서도 불필요한 재시작을 일으키고, Airflow가 SSH로 실행하는 셸 명령의 범위를 늘린다. Airflow 저장소(newmantle-quiz) `docs/specs/quiz-sqlite-upload/decisions.md` Dec-3에서 2026-12-20 사용자가 B를 골랐고, 이 문서는 그 결정에 맞춘다
 영향: Dec-21의 재시작 부분 대체(SFTP 직접 업로드는 유효). `docs/rules/quiz-sqlite.md` "파일을 올릴 때", plan Phase 3 runbook
 상태: active

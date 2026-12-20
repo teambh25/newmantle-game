@@ -5,7 +5,7 @@ cp .env.example .env
 vi .env
 
 # start containers
-sudo docker-compose up -d
+sudo docker compose up -d
 ```
 
 ## Test / Formatter

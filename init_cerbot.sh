@@ -1,6 +1,6 @@
 #!/bin/sh
 # Issue the first Let's Encrypt certificate on a fresh server.
-# Run from the repository root before `docker-compose up -d`.
+# Run from the repository root before `docker compose up -d`.
 #
 # NOTE: This script was rewritten for the current setup (hardcoded
 # nginx/newmantle.conf, no template) and has NOT been run since the rewrite.
@@ -29,11 +29,11 @@ mkdir -p certbot/conf certbot/www
 # the certificate files), so use certbot's standalone server on port 80.
 # Port 80 must be free: stop nginx first if it is running.
 # --entrypoint overrides the renew loop defined for the certbot service.
-sudo docker-compose run --rm -p 80:80 --entrypoint certbot certbot \
+sudo docker compose run --rm -p 80:80 --entrypoint certbot certbot \
     certonly --standalone \
     -d "$SERVER_URL" --email "$EMAIL" \
     --agree-tos --no-eff-email --non-interactive
 
 # Renewal is handled by the certbot service in docker-compose.yml.
 # To test renewal manually:
-# sudo docker-compose run --rm --entrypoint certbot certbot renew --dry-run
+# sudo docker compose run --rm --entrypoint certbot certbot renew --dry-run

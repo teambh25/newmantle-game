@@ -64,12 +64,12 @@ lazyfree-lazy-server-del yes
 - 마이너 버전까지 고정한다(`8.2-alpine`). 패치 버전은 pull할 때 8.2의 최신을 받는다
   - 메이저·마이너가 바뀌지 않아 AOF 호환 걱정 없이 보안 패치를 따라갈 수 있다
   - 태그를 고정하지 않으면(`redis:alpine`) 인스턴스를 새로 만들 때 그 시점의 최신 메이저가 깔린다
-- `docker-compose up -d`는 로컬에 이미지가 있으면 다시 받지 않는다. 패치를 반영하려면 직접 pull한다. 트래픽이 적은 시간에 하고, 재시작하는 몇 초 동안 요청이 실패할 수 있다
+- `docker compose up -d`는 로컬에 이미지가 있으면 다시 받지 않는다. 패치를 반영하려면 직접 pull한다. 트래픽이 적은 시간에 하고, 재시작하는 몇 초 동안 요청이 실패할 수 있다
 
 ```bash
-sudo docker-compose pull redis
-sudo docker-compose up -d redis
-sudo docker-compose exec redis redis-server --version
+sudo docker compose pull redis
+sudo docker compose up -d redis
+sudo docker compose exec redis redis-server --version
 ```
 
 - 마이너 이상을 올릴 때는 태그를 바꾸고, 릴리스 노트에서 AOF·설정 호환성을 확인한 뒤 테스트를 돌린다

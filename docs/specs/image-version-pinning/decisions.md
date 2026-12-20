@@ -38,3 +38,16 @@
 근거 — 태그가 Python 패치 버전과 Debian 버전까지 정하므로 Python과 라이브러리는 바뀌지 않는다. 같은 태그가 OS 보안 패치로 다시 빌드될 수는 있는데(로컬 13.1, 운영 13.0), 이는 받아들일 만하고 오히려 보안 패치를 받는다. B는 완전히 같은 이미지를 보장하지만 운영 베이스의 digest는 남아 있지 않아 운영과 맞출 수 없고, 보안 패치도 받지 못한다
 영향 — Phase 1
 상태 — active
+
+### Dec-4. nginx, certbot 이미지 고정은 나중에 한다
+영향도: local · 출처: ai-suggested
+
+문제 — `nginx:latest`, `certbot/certbot`(latest)도 이번에 고정할 것인가?
+옵션
+  (A) 이번에 정확한 버전으로 고정
+  (B) 이번에 마이너 버전까지 고정(redis `8.2-alpine`과 같은 방식)
+  (C) 나중에 마이너 버전까지 고정
+선택 — C
+근거 — 둘 다 저장소 코드가 들어가지 않고, 쓰는 기능(nginx의 `proxy_pass`와 SSL, `certbot renew --webroot`)이 버전에 덜 민감하다. `latest`는 직접 `pull`하거나, `prune`으로 이미지가 지워지거나, 새 인스턴스로 복구할 때만 바뀌므로 급하지 않다. 고정할 때는 A보다 B 방식이 낫다. nginx는 인터넷에 노출되어 있어 같은 마이너 버전 안의 보안 패치는 받는 편이 좋다. 사용자가 "나중에 할게"로 C를 골랐다
+영향 — 2. Scope Out, 7. Backlog
+상태 — active

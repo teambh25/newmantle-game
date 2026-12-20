@@ -16,7 +16,7 @@
 - Out
   - 버전 업그레이드. 고정 뒤 별도 작업으로 한다 (Dec-1)
   - `requirements-test.txt` 고정. 운영 이미지에 들어가지 않는다
-  - nginx(`nginx:latest`), certbot(`certbot/certbot`) 이미지 고정. TODO: 이번에 같이 할지 사용자 결정 대기
+  - nginx(`nginx:latest`), certbot(`certbot/certbot`) 이미지 고정. 나중에 한다 (Dec-4)
   - 베이스 이미지 digest 고정 (Dec-3)
 
 ## 3. Plan
@@ -55,5 +55,5 @@
 ## 7. Backlog
 - 버전 업그레이드: 로컬에서 버전을 올리고 전체 테스트를 통과한 뒤 배포한다
 - `requirements-test.txt` 고정
-- nginx, certbot 이미지 고정 (사용자 결정 대기)
+- nginx, certbot 이미지를 마이너 버전까지 고정(예: `nginx:1.28`, `certbot/certbot:v4.2`). 서버에서 `nginx -v`, `certbot --version`으로 지금 버전을 확인해 그 줄에 맞춘다. 새 인스턴스 복구 연습 때 같이 해도 된다 (Dec-4)
 - 로컬 이미지의 Debian은 13.1, 운영은 13.0이다. 같은 `3.13.7-slim-trixie` 태그가 OS 보안 패치로 다시 빌드됐기 때문이다. Python과 pip 패키지는 같다

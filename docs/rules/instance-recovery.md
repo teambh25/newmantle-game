@@ -21,7 +21,7 @@ Oracle Cloud 인스턴스가 사라졌을 때(무료 플랜이라 예고 없이 
    - TODO: 새 공인 IP로 DNS A 레코드를 바꾸는 곳과 방법
    - TODO: Airflow의 `game_server` 연결이 IP를 쓴다면 새 주소로 바꾼다
 3. 인증서와 컨테이너
-   - DNS가 반영된 뒤 `init_cerbot.sh` 절차로 인증서를 받는다(스크립트의 `{server_url}`, `{email}`은 직접 채운다)
+   - DNS가 반영된 뒤 `sh init_cerbot.sh`로 인증서를 받는다. `.env`의 `SERVER_URL`, `EMAIL`을 읽으며, nginx가 떠 있으면 80 포트를 쓰지 못하므로 먼저 내린다. 스크립트는 현재 구조에 맞게 고친 뒤 아직 실행해 보지 않았다
    - `sudo docker-compose up -d`
 4. 퀴즈 다시 등록
    - 오늘, 어제(어제 퀴즈도 플레이할 수 있다), 이미 등록돼 있던 앞으로의 날짜를 다시 등록한다

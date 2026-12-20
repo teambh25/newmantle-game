@@ -9,11 +9,12 @@ services:
     volumes:
       - ./fastapi:/src
       - ./.env:/src/.env
+      - ./sqlite/data:/data/quizzes:ro
     command: ["--workers", "2"]
     depends_on:
       - redis 
   redis:
-    image: redis:alpine
+    image: redis:8.2-alpine
     ports:
       - 6379:6379 # ${REDIS_BINDING_PORT}:${REDIS_PORT}
     volumes:

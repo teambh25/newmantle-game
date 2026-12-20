@@ -41,6 +41,22 @@ async def upsert_quiz(
     return {quiz.date: quiz.answer}
 
 
+@admin_router.get("/quizzes", status_code=status.HTTP_200_OK)
+async def read_quizzes(
+    admin_service: AdminService = Depends(get_admin_service),
+):
+    """List the quizzes stored as files, from yesterday onward.
+
+    Returns 500 naming the date of a file the game could not read, so the
+    uploader can check an upload by calling this right after it.
+    """
+    try:
+        return await admin_service.read_quizzes()
+    except exc.QuizInconsistentError as e:
+        logger.error(str(e))
+        raise HTTPException(status_code=500, detail=e.msg)
+
+
 @admin_router.get("/quizzes/answers", status_code=status.HTTP_200_OK)
 async def read_all_answers(
     admin_service: AdminService = Depends(get_admin_service),

@@ -2,10 +2,7 @@
 ```
 # create environment file
 cp .env.example .env
-vi .env 
-
-# make nginx reload script executable
-chmod +x nginx-reload.sh
+vi .env
 
 # start containers
 sudo docker-compose up -d
@@ -17,6 +14,7 @@ sudo docker-compose up -d
 docker compose -f docker-compose.test.yml run --rm fastapi-test
 
 # code style check & auto-fix (Ruff)
-cd fastapi
-ruff check --fix & ruff format 
+ruff check fastapi --fix && ruff format fastapi
 ```
+
+Testing rules: [fastapi/tests/README.md](fastapi/tests/README.md)

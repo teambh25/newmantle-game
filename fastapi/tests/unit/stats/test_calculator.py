@@ -376,6 +376,21 @@ class TestCalcResultSummary:
 
         assert summary.success_rate == 66.67
 
+    def test_no_success_days_gives_zero_rate_and_averages(self):
+        # Played days exist, but averages have no success day to divide by
+        result_map = {
+            D(2026, 3, 11): make_entry("FAIL", guess_count=5, hint_count=1),
+            D(2026, 3, 12): make_entry("GIVEUP", guess_count=8, hint_count=3),
+        }
+
+        summary = calc_result_summary(result_map, set(), TODAY)
+
+        assert summary.total_success_days == 0
+        assert summary.total_played_days == 2
+        assert summary.success_rate == 0.0
+        assert summary.avg_guess_when_correct == 0.0
+        assert summary.avg_hints_when_correct == 0.0
+
     @pytest.mark.parametrize(
         "result_map, outage",
         [

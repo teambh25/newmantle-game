@@ -18,7 +18,7 @@ from dataclasses import dataclass
 from pathlib import Path
 
 # Container path of the quiz directory. docker-compose bind-mounts the host
-# `quiz-data/` here read-only; the builder uploads files into it over SFTP.
+# `sqlite/data/` here read-only; the builder uploads files into it over SFTP.
 QUIZ_DIR = Path("/data/quizzes")
 
 # Upper bound for memory-mapping a quiz file, not an allocation: SQLite maps

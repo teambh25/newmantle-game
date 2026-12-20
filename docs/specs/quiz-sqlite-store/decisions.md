@@ -373,7 +373,7 @@
 선택: C
 근거: B는 순서 문제가 남는다. 서버를 새로 만들거나 배포할 때는 `docker compose up`이 Airflow보다 먼저 돌고, 그때 디렉터리가 없으면 docker가 root 소유로 만들어 Airflow의 `mkdir`는 "이미 있음"으로 넘어가고 쓰기가 실패한다. A는 서버를 새로 만들 때마다 잊기 쉬운 수동 단계다. C는 저장소를 SSH 사용자로 clone·pull하면 git이 compose보다 먼저 그 사용자 소유로 만들어 수동 단계가 없다. 조건은 서버에서 git을 실행하는 사용자가 Airflow SSH 사용자와 같다는 것이다. 권한 문제가 생기면 그때 `chown`으로 고친다. 30일 정리 cron은 `.gitkeep`을 지우지 않게 `! -name .gitkeep`을 붙인다. 2026-12-20 사용자가 C를 골랐다
 영향: Dec-24 대체(`:ro` mount와 위치는 그대로, 디렉터리를 만드는 방법만 바뀐다). `.gitignore`(`quiz-data/*`, `!quiz-data/.gitkeep`), plan Phase 1 서버 준비·Phase 3 cron과 runbook, `docs/rules/quiz-sqlite.md`
-상태: active
+상태: active (디렉터리 위치는 Dec-31로 대체, `.gitkeep`으로 만드는 방법은 그대로)
 
 ### Dec-30. 오늘 파일을 교체한 뒤 fastapi 재시작은 Airflow가 아니라 사람이 한다
 영향도: local · 출처: user-suggested
@@ -385,4 +385,18 @@
 선택: B
 근거: 재시작이 필요한 것은 2단계 이후 오늘 파일 교체뿐이고, 사람이 Airflow `upsert_answer`(또는 `quiz_register_producer`)를 오늘 날짜로 직접 돌리는 드문 작업이라 그 자리에서 재시작하고 확인하면 된다. A는 1단계(game이 Redis를 읽어 재시작이 필요 없음)의 첫 업로드에서도 불필요한 재시작을 일으키고, Airflow가 SSH로 실행하는 셸 명령의 범위를 늘린다. Airflow 저장소(newmantle-quiz) `docs/specs/quiz-sqlite-upload/decisions.md` Dec-3에서 2026-12-20 사용자가 B를 골랐고, 이 문서는 그 결정에 맞춘다
 영향: Dec-21의 재시작 부분 대체(SFTP 직접 업로드는 유효). `docs/rules/quiz-sqlite.md` "파일을 올릴 때", plan Phase 3 runbook
+상태: active
+
+### Dec-31. 퀴즈 디렉터리를 `quiz-data/`에서 `sqlite/data/`로 옮긴다
+영향도: local · 출처: ai-suggested
+
+문제: 최상위의 `quiz-data/`가 저장소의 폴더 규칙(저장소마다 최상위 폴더, 데이터는 그 안의 `data/`)과 어긋나는데, 어디에 둘 것인가
+옵션
+  (A) `quiz-data/`를 그대로 둔다
+  (B) `sqlite/data/`. `redis/data`처럼 저장소 이름 폴더 안의 `data/`
+  (C) `quiz/data/`. 내용이 이름에 드러난다
+  (D) `fastapi/data/quizzes/`
+선택: B
+근거: `redis/data`와 같은 모양이고, `.gitignore`의 공통 규칙(`*/data/*`, `!*/data/.gitkeep`)이 그대로 적용되어 `quiz-data` 전용 줄이 필요 없다. C는 다른 폴더가 저장소 이름(`redis/`, `postgres/`)이라 기준이 섞인다. D는 `./fastapi`가 컨테이너 `/src`에 쓰기 가능으로 mount되어 `:ro`가 의미를 잃고 테스트·lint 범위에 들어간다. 컨테이너 경로 `/data/quizzes`와 상수 `QUIZ_DIR`은 컨테이너 안에서 퀴즈라는 뜻이 드러나도록 그대로 둔다. 1단계를 배포하기 전(PR #9 병합 전)이라 서버에서 폴더를 옮길 일이 없다. 2026-12-21 사용자가 B를 골랐다
+영향: Dec-29의 위치 대체(`.gitkeep`으로 만드는 방법은 그대로). `docker-compose.yml` mount, `.gitignore`, `sqlite/data/.gitkeep`, `quiz_db.py` 주석, rules의 디렉터리·cron 경로, plan의 서버 준비·cron·runbook. Airflow `GAME_QUIZ_DIR`을 `<repo>/sqlite/data`로 바꿔야 한다
 상태: active

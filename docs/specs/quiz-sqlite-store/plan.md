@@ -31,7 +31,7 @@
 ## 2. Scope
 - In
   - 파일 조회 API `GET /admin/quizzes`: 어제 이후 날짜 파일의 quiz 행과 rank 1 행을 읽어 `{date: {word, tag, description}}`로 돌려준다. 올린 파일 확인에 쓴다 (Dec-22, Dec-23)
-  - 퀴즈 디렉터리: `./quiz-data`를 SSH 사용자 소유로 두고 컨테이너에 `:ro`로 mount, 컨테이너 경로는 코드 상수 `QUIZ_DIR` (Dec-24)
+  - 퀴즈 디렉터리: `./quiz-data`는 저장소의 `.gitkeep`으로 git이 만들어 pull한 사용자(SSH 사용자) 소유가 된다. 컨테이너에 `:ro`로 mount, 컨테이너 경로는 코드 상수 `QUIZ_DIR` (Dec-24, Dec-29)
   - game v2의 guess·hint·give_up이 SQLite를 동기로 직접 읽는다. worker별 연결·정답 캐시 (Dec-9, Dec-13, Dec-14)
   - 2단계 배포와 Redis 퀴즈 코드·key 정리. 옛 `GET /admin/quizzes/answers`, `DELETE /admin/quizzes/{date}` 삭제 포함 (Dec-15, Dec-23)
   - 운영 문서: 서버 준비(디렉터리), crontab 등록, 오늘 퀴즈 핫픽스 절차 (Dec-13, Dec-14, Dec-24)
@@ -59,7 +59,7 @@
   - 옛 `GET /admin/quizzes/answers`(Redis)는 그대로 둔다. Airflow가 이미 등록된 정답을 받아 같은 정답으로 `.db`를 만드는 데 쓴다 (Dec-15, Dec-23)
   - [x] (2026-12-19) 스키마 갱신 반영: `quiz.answer` 열, `WHERE date = ?` 조회(다른 날짜의 행이 든 파일은 quiz 없음 → 500), `open_readonly`에 `immutable=1`, 테스트 픽스처를 계약 스키마로 (Dec-25)
   - [x] (2026-12-19) `open_readonly`에 `mmap_size` 64MB. `cache_size`는 기본값 (Dec-27)
-  - 서버 준비: 배포 전에 `quiz-data/`를 SSH 사용자 소유로 만든다 (Dec-24)
+  - [x] (2026-12-20) `quiz-data/.gitkeep`을 저장소에 넣어 git pull이 디렉터리를 SSH 사용자 소유로 만들게 한다. 배포 후 `ls -ld quiz-data`로 소유자만 확인한다 (Dec-29)
 - 완료 기준
   - 테스트 통과(`GET /admin/quizzes`: 정상 파일 목록, 어제보다 이전 파일 제외, quiz 행이나 rank 1 행이 없는 파일에서 500)
   - prod에서 Airflow가 오늘~+7일 `.db`를 SFTP로 올렸고, `GET /admin/quizzes`가 8개 날짜를 돌려주며 정답이 옛 `GET /admin/quizzes/answers`와 같다
@@ -81,8 +81,8 @@
 - 목표: 남은 Redis 퀴즈 key와 수동 작업을 정리한다
 - 할 일
   - 기존 Redis 퀴즈 key가 TTL로 사라진 뒤(2단계 후 최대 약 9일) `DEL quiz:index`
-  - SSH 사용자의 crontab에 `0 4 * * * find <repo>/quiz-data -type f -mtime +30 -delete` 등록, runbook에 기록 (Dec-14, Dec-24)
-  - runbook: 서버를 새로 만들 때 `quiz-data/`를 SSH 사용자 소유로 먼저 만든다. 오늘 퀴즈 핫픽스는 SFTP로 올린 뒤 `docker-compose restart fastapi` (Dec-13, Dec-24)
+  - SSH 사용자의 crontab에 `0 4 * * * find <repo>/quiz-data -type f ! -name .gitkeep -mtime +30 -delete` 등록, runbook에 기록 (Dec-14, Dec-24)
+  - runbook: 서버를 새로 만들 때 저장소를 SSH 사용자로 clone한다(`quiz-data/`가 그 사용자 소유로 생긴다). 오늘 퀴즈 핫픽스는 SFTP로 올린 뒤 `docker-compose restart fastapi` (Dec-13, Dec-29)
 - 완료 기준
   - SSH에서 `redis-cli --scan --pattern 'quiz:*'`가 아무것도 내지 않는다 (Dec-23)
   - Redis `used_memory`가 기록 key 수준으로 줄었다
@@ -119,7 +119,7 @@
 - [x] Airflow가 이미 Redis에 등록된 날짜의 `.db`를 같은 정답으로 다시 만들 수 있다. 2026-12-18 사용자가 확인했다 (Dec-15)
 - [x] Airflow가 서버에 SSH 키로 접속해 SFTP와 SSH 명령을 쓸 수 있다(게임 로그 수집에서 이미 쓴다). 2026-12-18 사용자가 확인했다 (Dec-21)
 - TODO: 로그 수집용 SSH 키에 `authorized_keys`의 `command=` 같은 제한이 없는지. 있으면 쓰기용 키를 따로 만든다
-- 서버 `sudo` 권한(`quiz-data/` 소유권 변경, 2단계 Nginx reload)
+- 서버 `sudo` 권한(2단계 Nginx reload. `quiz-data/` 소유권 문제가 생기면 `chown`)
 - 테스트 환경: `docker compose -f docker-compose.test.yml`
 
 ## 6. Glossary

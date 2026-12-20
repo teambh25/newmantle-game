@@ -60,7 +60,8 @@ PRAGMA user_version = 1;
   - worker마다 열린 시점이 달라서, 재시작 전에는 worker끼리 옛 정답과 새 정답이 섞일 수 있다
   - admin API로 연결만 다시 여는 방법은 쓰지 않는다. `--workers 2`에서 요청은 worker 하나에만 가서 다른 worker는 그대로 남는다
   - 옛 파일의 디스크 공간은 연결이 닫혀야 반환된다
-- 퀴즈 디렉터리(`<repo>/quiz-data`)는 SSH 사용자 소유이고, fastapi 컨테이너에는 `:ro`로 mount된다
+- 퀴즈 디렉터리(`<repo>/quiz-data`)는 저장소의 `.gitkeep`으로 git이 만든다. 저장소를 SSH 사용자로 clone·pull하므로 그 사용자 소유가 되고, fastapi 컨테이너에는 `:ro`로 mount된다
+  - 디렉터리가 없을 때 docker가 만들면 root 소유가 되어 SFTP로 쓸 수 없다. `.gitkeep`이 있으면 git이 compose보다 먼저 만든다
 
 ## 파일을 읽을 때 (서버 game)
 
@@ -88,5 +89,5 @@ conn.execute("PRAGMA mmap_size = 67108864")  # 64MB
   - 키우면 page cache에 이미 있는 페이지를 연결마다 힙에 한 벌 더 복사한다. mmap과 속도는 같고 메모리만 더 든다(3배 풀이면 연결당 약 34MB)
 
 ## 파일 삭제
-- SSH 사용자의 cron이 업로드 후 30일이 지난 파일을 지운다: `find <repo>/quiz-data -type f -mtime +30 -delete`. 실패한 업로드의 `.tmp`도 함께 지워진다
+- SSH 사용자의 cron이 업로드 후 30일이 지난 파일을 지운다: `find <repo>/quiz-data -type f ! -name .gitkeep -mtime +30 -delete`. 실패한 업로드의 `.tmp`도 함께 지워진다. `.gitkeep`은 지우지 않는다
 - 수동 삭제는 SFTP `remove`로 미래 날짜만 지운다. 오늘·어제 파일은 worker가 열어 두고 있을 수 있다

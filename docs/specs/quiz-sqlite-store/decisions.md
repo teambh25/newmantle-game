@@ -309,7 +309,7 @@
 선택: A
 근거: 앱은 퀴즈 파일에 쓰지 않으므로 `:ro`가 실제 동작과 맞고, 앱 버그로 파일이 바뀌는 일을 막는다. 디렉터리가 없을 때 docker가 만들면 root 소유가 되어 SFTP로 쓸 수 없으므로 배포 전에 만들어 둔다. 파일이 SSH 사용자 소유가 되어 Dec-14의 cron도 `sudo` 없이 그 사용자의 crontab에 둘 수 있다. 실패한 업로드의 `.tmp`도 같은 cron(`-type f -mtime +30`)이 지운다. B는 쓰지 않는 쓰기 권한을 앱에 남기고, root 소유 디렉터리에 다른 사용자의 쓰기를 허용하는 설정이 따로 든다
 영향: Dec-17 대체(위치·파일 이름은 그대로). `docker-compose.yml` mount에 `:ro`, 서버 준비 절차(`mkdir quiz-data`와 소유권), Dec-14 crontab 위치. 2026-12-18 사용자 지적으로 컨테이너 경로를 `quiz_dir` 환경변수 대신 로그 경로처럼 코드 상수(`common/quiz_db.py`의 `QUIZ_DIR`)로 둔다. 환경마다 달라지는 값이 아니고 mount 대상과 짝을 이루는 값이다
-상태: active
+상태: superseded by Dec-29 (디렉터리를 만드는 방법만. `:ro` mount와 위치는 유효)
 
 ### Dec-25. `.db` 스키마: `scores`는 `WITHOUT ROWID`, `quiz`는 `date` PK에 `answer` 열, 모든 열 `NOT NULL`, 서버는 `WHERE date = ?`와 `immutable=1`로 읽는다
 영향도: significant · 출처: user-suggested
@@ -360,4 +360,17 @@
 선택: B
 근거: `Validator`는 `6c18ee0`(2025-10-01)에서 커진 `AdminService`의 무거운 입력 검증(날짜, 한글, 정답 포함, 단어 수, 38만 단어 스캔)을 떼어 내고 따로 테스트하려고 만들었다. 그 검증은 Dec-22로 Airflow로 갔고, Phase 2에서 `validate_quiz`·`validate_delete_date`·`validate_deleted_cnt`와 생성자의 `max_rank`(Dec-26)·`today`가 모두 쓸 곳을 잃는다. A는 상태 없는 클래스에 `if` 두 개짜리 메서드 하나를 남기려고 DI 연결과 생성자 인자를 유지하고, 테스트도 이미 service 단위 테스트(stub repo)로 확인하는 것을 옮기기만 한다. 프로젝트에서 규칙이 한두 개인 곳은 service 안에 둔다(game `_validate_date`, stats `start_date > end_date`). Phase 2의 "없는 rank의 hint는 422"(Dec-26)도 같은 기준으로 game service 안에 둔다. 2026-12-20 사용자가 B를 골랐다
 영향: Phase 2 삭제 목록(`Validator`, DI 연결, `test_admin_validator.py`). `app/utils`의 `is_past`·`is_today`·`is_hangul_string`은 `Validator`만 부르므로 함께 쓸 곳이 없어지는지 Phase 2에서 확인한다
+상태: active
+
+### Dec-29. 퀴즈 디렉터리는 저장소의 `quiz-data/.gitkeep`으로 git이 만든다
+영향도: local · 출처: user-suggested
+
+문제: `quiz-data/`를 SSH 사용자 소유로 만드는 일을 누가 할 것인가(Dec-24의 "미리 손으로 만든다"를 다시 정한다)
+옵션
+  (A) Dec-24대로 배포 전에 서버에서 손으로 `mkdir`한다
+  (B) Airflow가 업로드할 때 SFTP로 없으면 만든다
+  (C) 저장소에 `quiz-data/.gitkeep`을 넣어 git clone·pull이 만든다
+선택: C
+근거: B는 순서 문제가 남는다. 서버를 새로 만들거나 배포할 때는 `docker compose up`이 Airflow보다 먼저 돌고, 그때 디렉터리가 없으면 docker가 root 소유로 만들어 Airflow의 `mkdir`는 "이미 있음"으로 넘어가고 쓰기가 실패한다. A는 서버를 새로 만들 때마다 잊기 쉬운 수동 단계다. C는 저장소를 SSH 사용자로 clone·pull하면 git이 compose보다 먼저 그 사용자 소유로 만들어 수동 단계가 없다. 조건은 서버에서 git을 실행하는 사용자가 Airflow SSH 사용자와 같다는 것이다. 권한 문제가 생기면 그때 `chown`으로 고친다. 30일 정리 cron은 `.gitkeep`을 지우지 않게 `! -name .gitkeep`을 붙인다. 2026-12-20 사용자가 C를 골랐다
+영향: Dec-24 대체(`:ro` mount와 위치는 그대로, 디렉터리를 만드는 방법만 바뀐다). `.gitignore`(`quiz-data/*`, `!quiz-data/.gitkeep`), plan Phase 1 서버 준비·Phase 3 cron과 runbook, `docs/rules/quiz-sqlite.md`
 상태: active

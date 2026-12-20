@@ -271,7 +271,7 @@
 선택: B
 근거: Airflow는 이미 게임 로그를 받으려고 SSH 키로 서버에 접속해 SFTP와 SSH 명령을 쓰고 있다. 그래서 Dec-8에서 SSH 쪽 옵션을 버린 이유(서버를 다시 만들 때 키를 손으로 설치하는 부담, 넓어지는 권한)는 이미 치른 비용이다. B는 업로드가 앱 프로세스를 거치지 않아, 이 작업의 출발점인 "등록 작업이 worker 안에서 돌아 guess가 멈추는 문제"가 구조적으로 사라진다. 업로드 라우터·서비스, Nginx 전용 location과 본문 크기 제한, 스트리밍·fsync 코드와 테스트도 필요 없다. 무결성은 `confirm=True`의 원격 크기 비교(잘린 파일)와 SSH MAC(전송 중 손상)이 맡는다. SFTP v3의 기본 `rename`은 대상이 있으면 실패해 같은 날짜 upsert와 오늘 핫픽스가 깨지므로, OpenSSH 확장 `posix-rename@openssh.com`(paramiko `posix_rename`)을 쓴다. 임시 파일을 같은 디렉터리에 두는 것은 rename이 원자적이려면 같은 파일 시스템이어야 하기 때문이고, 요청마다 다른 이름을 줘 같은 날짜 업로드가 겹쳐도 서로 덮어쓰지 않게 한다. fsync는 하지 않는다. paramiko가 `fsync@openssh.com`를 직접 지원하지 않고, 인스턴스가 사라지면 어차피 Airflow 재실행으로 복구한다. A는 앱 안에서 받으므로 업로드 중 guess p99를 따로 측정·관리해야 하고 코드가 많다. C는 원자적 교체와 체크섬을 자동으로 주지만, 날짜마다 새 파일이라 델타 전송 이득이 없고 양쪽에 `rsync` 바이너리와 별도 서브프로세스 호출이 필요하다. 2026-12-18 사용자가 B로 확정했다
 영향: Dec-8·Dec-18·Dec-20 대체. 업로드 API 코드(`upload_quiz`, `quiz_file_repo.py`, `validate_upload_date`·`validate_quiz_file`, `test_quiz_upload.py`)와 Nginx regex location은 만들지 않는다. Dec-20에서 정한 `quiz_dir` 기본값 `/data/quizzes`와 `common/quiz_db.py`의 공용 쿼리는 그대로 쓴다. Dec-12의 날짜 규칙(과거 거부, 오늘은 핫픽스로 허용)은 Airflow가 지킨다. Dec-13의 재시작은 유지하되 서버의 WARNING 로그 대신 Airflow가 오늘 날짜를 올린 뒤 같은 SSH 연결로 `docker-compose restart fastapi`를 실행한다. Dec-15의 1단계는 "업로드 API 배포"에서 "파일 조회 API 배포와 Airflow SFTP 업로드"로 바뀐다. 검증은 Dec-22, 조회·삭제는 Dec-23, 디렉터리 권한은 Dec-24
-상태: active
+상태: superseded by Dec-30 (재시작을 Airflow가 실행하는 부분만. SFTP 직접 업로드는 유효)
 
 ### Dec-22. 반영 전 서버 검증은 두지 않는다. Airflow가 올리기 전에 로컬 파일을 검사하고, 올린 뒤 `GET /admin/quizzes`로 확인한다
 영향도: significant · 출처: ai-suggested
@@ -373,4 +373,16 @@
 선택: C
 근거: B는 순서 문제가 남는다. 서버를 새로 만들거나 배포할 때는 `docker compose up`이 Airflow보다 먼저 돌고, 그때 디렉터리가 없으면 docker가 root 소유로 만들어 Airflow의 `mkdir`는 "이미 있음"으로 넘어가고 쓰기가 실패한다. A는 서버를 새로 만들 때마다 잊기 쉬운 수동 단계다. C는 저장소를 SSH 사용자로 clone·pull하면 git이 compose보다 먼저 그 사용자 소유로 만들어 수동 단계가 없다. 조건은 서버에서 git을 실행하는 사용자가 Airflow SSH 사용자와 같다는 것이다. 권한 문제가 생기면 그때 `chown`으로 고친다. 30일 정리 cron은 `.gitkeep`을 지우지 않게 `! -name .gitkeep`을 붙인다. 2026-12-20 사용자가 C를 골랐다
 영향: Dec-24 대체(`:ro` mount와 위치는 그대로, 디렉터리를 만드는 방법만 바뀐다). `.gitignore`(`quiz-data/*`, `!quiz-data/.gitkeep`), plan Phase 1 서버 준비·Phase 3 cron과 runbook, `docs/rules/quiz-sqlite.md`
+상태: active
+
+### Dec-30. 오늘 파일을 교체한 뒤 fastapi 재시작은 Airflow가 아니라 사람이 한다
+영향도: local · 출처: user-suggested
+
+문제: 오늘 퀴즈 파일 교체(핫픽스) 뒤 필요한 `docker-compose restart fastapi`를 누가 실행할 것인가(Dec-21은 Airflow가 같은 SSH 연결로 실행한다고 적었다)
+옵션
+  (A) Dec-21대로 Airflow가 오늘 날짜를 올린 뒤 재시작한다
+  (B) Airflow는 로그로 알리기만 하고 사람이 재시작한다
+선택: B
+근거: 재시작이 필요한 것은 2단계 이후 오늘 파일 교체뿐이고, 사람이 Airflow producer를 `allow_today`로 직접 돌리는 드문 작업이라 그 자리에서 재시작하고 확인하면 된다. A는 1단계(game이 Redis를 읽어 재시작이 필요 없음)의 첫 업로드에서도 불필요한 재시작을 일으키고, Airflow가 SSH로 실행하는 셸 명령의 범위를 늘린다. Airflow 저장소(newmantle-quiz) `docs/specs/quiz-sqlite-upload/decisions.md` Dec-3에서 2026-12-20 사용자가 B를 골랐고, 이 문서는 그 결정에 맞춘다
+영향: Dec-21의 재시작 부분 대체(SFTP 직접 업로드는 유효). `docs/rules/quiz-sqlite.md` "파일을 올릴 때", plan Phase 3 runbook
 상태: active

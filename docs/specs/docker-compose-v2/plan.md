@@ -111,7 +111,7 @@
 - config hash: compose가 컨테이너에 붙이는 설정 요약값. 달라지면 컨테이너를 다시 만든다
 
 ## 7. Backlog
-- 이미지 버전 고정: 로컬에서 `--pull --no-cache`로 빌드해 전체 테스트를 통과한 뒤, 그 이미지의 Python 버전과 `pip freeze`로 `Dockerfile`·`requirements.txt`를 고정한다 (Dec-2)
+- [~] (2026-12-21) 이미지 버전 고정: `docs/specs/image-version-pinning/`으로 옮겼다. 최신이 아니라 운영 버전 그대로 고정한다 (Dec-2)
 - nginx `resolver 127.0.0.11`로 fastapi IP를 다시 조회하게 하기. 배포로 fastapi를 다시 만들 때도 같은 502 위험이 있다 (Dec-6)
 - 새 인스턴스에서 복구 절차를 한 번 실행해 `instance-recovery.md`의 `TODO`를 채우기 (Dec-1)
 - `docker-compose.yml`, `docker-compose.test.yml`의 `version: '3'` 삭제

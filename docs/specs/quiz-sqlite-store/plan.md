@@ -83,7 +83,7 @@
 - 할 일
   - 기존 Redis 퀴즈 key가 TTL로 사라진 뒤(2단계 후 최대 약 9일) `DEL quiz:index`
   - SSH 사용자의 crontab에 `0 4 * * * find <repo>/sqlite/data -type f ! -name .gitkeep -mtime +30 -delete` 등록, runbook에 기록 (Dec-14, Dec-24, Dec-31)
-  - runbook: 서버를 새로 만들 때 저장소를 SSH 사용자로 clone한다(`sqlite/data/`가 그 사용자 소유로 생긴다). 오늘 퀴즈 핫픽스는 Airflow `upsert_answer`(또는 `quiz_register_producer`)를 오늘 날짜로 돌려 올린 뒤 사람이 `docker-compose restart fastapi` (Dec-13, Dec-29, Dec-30)
+  - runbook: 서버를 새로 만들 때 저장소를 SSH 사용자로 clone한다(`sqlite/data/`가 그 사용자 소유로 생긴다). 오늘 퀴즈 핫픽스는 Airflow `upsert_answer`(또는 `quiz_register_producer`)를 오늘 날짜로 돌려 올린 뒤 사람이 `docker compose restart fastapi` (Dec-13, Dec-29, Dec-30)
 - 완료 기준
   - SSH에서 `redis-cli --scan --pattern 'quiz:*'`가 아무것도 내지 않는다 (Dec-23)
   - Redis `used_memory`가 기록 key 수준으로 줄었다

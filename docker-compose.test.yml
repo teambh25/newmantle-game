@@ -8,8 +8,10 @@ services:
       - ./fastapi:/src
       - ./.env:/src/.env
     depends_on:
-      - redis-test
-      - postgres-test
+      redis-test:
+        condition: service_healthy
+      postgres-test:
+        condition: service_healthy
   postgres-test:
     image: postgres:alpine
     environment:
@@ -18,5 +20,16 @@ services:
       POSTGRES_DB: test_db
     ports:
       - "5433:5432"
+    # Fixtures connect without retrying, so tests must wait until Postgres accepts connections.
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U test -d test_db"]
+      interval: 2s
+      timeout: 3s
+      retries: 15
   redis-test:
     image: redis:8.2-alpine
+    healthcheck:
+      test: ["CMD", "redis-cli", "ping"]
+      interval: 2s
+      timeout: 3s
+      retries: 15

@@ -16,7 +16,7 @@
 - Out
   - 버전 업그레이드. 고정 뒤 별도 작업으로 한다 (Dec-1)
   - `requirements-test.txt` 고정. 운영 이미지에 들어가지 않는다
-  - nginx(`nginx:latest`), certbot(`certbot/certbot`) 이미지 고정. TODO: 이번에 같이 할지 사용자 결정 대기
+  - nginx(`nginx:latest`), certbot(`certbot/certbot`) 이미지 고정. 나중에 한다 (Dec-4)
   - 베이스 이미지 digest 고정 (Dec-3)
 
 ## 3. Plan
@@ -28,7 +28,7 @@
 - 완료 기준: 로컬 prod 이미지의 `pip freeze`가 운영과 같고, 전체 테스트가 통과한다
 
 ### Phase 2. 서버 반영
-- 진행: [ ] 대기
+- 진행: [x] 완료 (2026-12-21. PR #10 merge 뒤 `up -d --build`. `restart nginx` 없이도 서비스가 동작했다)
 - 할 일 (트래픽이 적은 시간, 17:00~17:30 KST 피함)
   - 서버에 변경을 가져온다
   - `sudo docker compose up -d --build`. 고정된 버전으로 빌드하므로 서버 빌드가 안전하다
@@ -40,9 +40,9 @@
   - [x] prod 타깃 이미지의 `pip freeze`를 운영 값과 비교: 26개 모두 같음
   - [x] `docker compose -f docker-compose.test.yml run --rm fastapi-test`: 219 passed
 - 서버
-  - [ ] `sudo docker compose exec fastapi python --version` → 3.13.7
-  - [ ] `sudo docker compose exec fastapi pip freeze`가 `requirements.txt`의 버전과 같다
-  - [ ] 퀴즈 추측, 로그인 상태 통계 조회가 200
+  - [x] (2026-12-21) `sudo docker compose exec fastapi python --version` → 3.13.7
+  - [x] (2026-12-21) `sudo docker compose exec fastapi pip freeze`가 배포 전 운영 값과 26개 모두 같다
+  - [x] (2026-12-21) 서비스 동작 확인
 
 ## 5. Prerequisites
 - 서버에서 `pip freeze`, `python --version`을 실행할 수 있어야 한다 (완료)
@@ -55,5 +55,5 @@
 ## 7. Backlog
 - 버전 업그레이드: 로컬에서 버전을 올리고 전체 테스트를 통과한 뒤 배포한다
 - `requirements-test.txt` 고정
-- nginx, certbot 이미지 고정 (사용자 결정 대기)
+- nginx, certbot 이미지를 마이너 버전까지 고정(예: `nginx:1.28`, `certbot/certbot:v4.2`). 서버에서 `nginx -v`, `certbot --version`으로 지금 버전을 확인해 그 줄에 맞춘다. 새 인스턴스 복구 연습 때 같이 해도 된다 (Dec-4)
 - 로컬 이미지의 Debian은 13.1, 운영은 13.0이다. 같은 `3.13.7-slim-trixie` 태그가 OS 보안 패치로 다시 빌드됐기 때문이다. Python과 pip 패키지는 같다

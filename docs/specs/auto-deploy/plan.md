@@ -40,12 +40,12 @@
 - 완료 기준: 로컬에서 배포 전용 키로 `ssh -i <키> ubuntu@<서버> sudo docker compose ps`가 비밀번호 없이 실행된다
 
 ### Phase 2. 테스트 워크플로
-- 진행: [~] 진행 중 (2026-12-21)
+- 진행: [x] 완료 (2026-12-21)
 - 할 일
   - [x] (2026-12-21) `.github/workflows/test.yml` 작성. PR(`fastapi/**`, `docker-compose.test.yml`, 워크플로 파일이 바뀐 경우), 배포 워크플로의 호출(`workflow_call`), 수동 실행에서 돈다 (Dec-9). GitHub 실행 서버에서 `docker-compose.test.yml`로 `redis-test`, `postgres-test` 컨테이너를 띄운다. `.env`는 테스트용 값으로 만들어 쓴다 (Dec-8)
   - [x] (2026-12-21) 테스트 전에 postgres와 redis가 접속을 받을 때까지 기다린다. `docker-compose.test.yml`에 healthcheck를 넣고 `depends_on`을 `service_healthy` 조건으로 바꿨다 (Dec-10)
   - [x] (2026-12-21) 로컬에서 워크플로와 같은 테스트용 `.env`로 새 컨테이너를 띄워 219개 통과를 확인했다
-  - [ ] PR에서 워크플로가 실제로 도는지 확인
+  - [x] (2026-12-21) PR #11에서 워크플로가 돌아 219개 통과를 확인했다
 - 완료 기준: PR에서 워크플로가 돌고 로컬과 같은 수(219개)의 테스트가 통과한다
 
 ### Phase 3. 배포 워크플로

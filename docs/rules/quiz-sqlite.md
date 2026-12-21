@@ -17,7 +17,7 @@ PRAGMA synchronous = OFF;
 
 CREATE TABLE scores (
     word  TEXT PRIMARY KEY CHECK (word NOT GLOB '*[^가-힣]*'),
-    score REAL NOT NULL,
+    score REAL NOT NULL,       -- rounded to 2 decimals, shown as is
     rank  INTEGER            -- 1..max_rank, NULL beyond
 ) WITHOUT ROWID;
 CREATE TABLE quiz (
@@ -40,6 +40,7 @@ PRAGMA user_version = 1;
   - 서버는 `immutable=1`로 열기 때문에 `-wal` 파일을 보지 않는다. checkpoint되지 않은 데이터는 보이지 않는다
   - `OFF`와 `DELETE`는 헤더를 rollback 모드로 두므로 괜찮다
 - rank 인덱스는 insert를 마친 뒤 만든다. 행마다 인덱스를 고치는 것보다 빠르다
+- score는 소수 둘째 자리로 반올림한 값을 넣는다. 반올림 전 점수로 순위를 정한 뒤 반올림하므로, 반올림은 순위를 정하는 Airflow가 맡는다. 서버는 읽은 값을 그대로 응답한다 (game Dec-34)
 - 몇 위까지 순위를 공개할지(max_rank)는 퀴즈 설정이라 Airflow가 정한다. 1..max_rank만 rank를 넣고 나머지는 NULL로 둔다. 서버는 max_rank 설정 없이 NULL을 -1로 표시한다
 - `scores`는 `WITHOUT ROWID`로 둔다. word 인덱스와 테이블 본체가 B-tree 하나로 합쳐져 파일과 캐시가 대략 절반이 된다. `quiz`는 한 행이라 일반 테이블로 둔다
 - 한글 CHECK는 INSERT 때만 계산되므로 서버의 읽기에는 비용이 없다
@@ -75,9 +76,10 @@ conn.execute("PRAGMA mmap_size = 67108864")  # 64MB
 - `mode=ro`: 읽기 전용으로 연다
 - `immutable=1`: 파일이 바뀌지 않는다고 가정한다. 잠금, journal 확인, 변경 감지를 모두 건너뛴다
   - 그래서 파일 내용을 그 자리에서 고치면 안 된다. 교체는 항상 임시 이름으로 올린 새 파일을 `posix_rename`으로 덮어쓴다
-- worker마다 연결 캐시(`{date: (conn, answer)}`)를 둔다
-  - 그 날짜의 첫 요청에서 연다
-  - 새 날짜를 열 때 오늘·어제가 아닌 연결은 닫는다. 열린 연결이 남아 있으면 파일을 지워도 디스크 공간이 반환되지 않는다
+- worker마다 날짜별 연결(`QuizConnections`, `{date: conn}`)을 둔다. 앱이 시작할 때 만들고 종료할 때 닫는다. repo는 요청마다 여기서 연결을 받아 쿼리만 한다
+  - 그 날짜의 첫 요청에서 연다. 파일이 없으면 기억하지 않아서, 나중에 올라온 파일은 다음 요청에서 열린다
+  - 새 날짜를 열 때 플레이 기간(오늘·어제) 밖의 연결은 닫는다. 열린 연결이 남아 있으면 파일을 지워도 디스크 공간이 반환되지 않는다
+  - 정답 행은 앱에서 캐시하지 않는다. 한 행짜리 테이블을 PK로 찾는 쿼리라 매번 읽어도 수 μs다
 - 요청 처리 중에 동기로 직접 호출한다. 연결을 다른 스레드에 넘기지 않는다
 - `mmap_size = 64MB`: 파일을 OS page cache에서 바로 읽는다. 기본값은 0이라 꺼져 있다
   - 할당량이 아니라 상한이다. SQLite는 파일 크기만큼만 매핑하고, 매핑된 페이지는 page cache를 공유하므로 힙이 늘지 않는다

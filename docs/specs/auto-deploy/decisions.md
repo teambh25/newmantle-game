@@ -103,6 +103,31 @@
   (A) 워크플로에서 비밀이 아닌 테스트용 값으로 `.env`를 만든다
   (B) 운영 `.env`를 Secrets에 넣고 복원한다
 선택 — A
-근거 — 테스트는 `redis-test`, `postgres-test` 컨테이너만 쓰고 운영 값이 필요 없다. B는 운영 비밀을 GitHub에 하나 더 두게 된다
+근거 — 테스트는 `redis-test`, `postgres-test` 컨테이너만 쓰고 운영 값이 필요 없다. B는 운영 비밀을 GitHub에 하나 더 두게 된다. 값은 `TEST_REDIS_URL`, `TEST_DATABASE_URL`, `DB_POOL_SIZE`, `DB_MAX_OVERFLOW`만 실제로 쓰인다. 나머지 문자열 값(`ADMIN_ID`, `ADMIN_PW`, `JWT_SECRET`, `JWT_ISSUER`, `REDIS_URL`, `DATABASE_URL`)은 사용자 제안으로 빈 값으로 둔다. 설정이 키의 존재만 요구하므로 빈 값으로도 219개가 통과했고(2026-12-21), 테스트가 이 값을 쓰기 시작하면 다른 곳에 조용히 접속하는 대신 바로 실패한다. 숫자 값(`MAX_RANK`, `REDIS_MAX_CONN`)은 비우면 설정 검증에서 실패하므로 값을 넣는다
 영향 — Phase 2
+상태 — active
+
+### Dec-9. 테스트 워크플로는 PR과 배포 워크플로 호출에서만 돈다
+영향도: local · 출처: ai-selected
+
+문제 — 테스트 워크플로를 언제 실행하나?
+옵션
+  (A) PR과 main push에서 각각 실행하고, 배포 워크플로는 테스트 워크플로의 결과를 기다린다
+  (B) PR에서 실행하고, main push에서는 배포 워크플로가 같은 테스트를 `workflow_call`로 불러 실행한다
+선택 — B
+근거 — A는 main push마다 테스트가 두 번 돌거나, 서로 다른 워크플로의 결과를 기다리는 장치(`workflow_run`)가 필요해 복잡하다. B는 배포 job이 테스트 job에 `needs`로 바로 이어진다. PR 실행은 `fastapi/**`, `docker-compose.test.yml`, 워크플로 파일이 바뀐 경우로 좁혀 문서만 바뀐 PR에서는 돌지 않는다. 이 경로 조건 때문에 테스트를 브랜치 보호의 필수 검사로 걸면 문서 PR이 머지되지 않으므로, 필수 검사로 걸지 않는다
+영향 — Phase 2, Phase 3
+상태 — active
+
+### Dec-10. 테스트 컨테이너 준비는 healthcheck로 기다린다
+영향도: local · 출처: ai-selected
+
+문제 — 통합 테스트가 postgres가 접속을 받기 전에 시작되는 것을 어떻게 막나?
+옵션
+  (A) `docker-compose.test.yml`에 healthcheck(`pg_isready`, `redis-cli ping`)를 넣고 `depends_on`을 `service_healthy`로 바꾼다
+  (B) 워크플로에 `pg_isready` 대기 단계를 따로 둔다
+  (C) 테스트 fixture에 재시도를 넣는다
+선택 — A
+근거 — 로컬에서 같은 명령으로 테스트할 때도 같은 대기가 적용되고, 워크플로는 기존 명령 하나로 끝난다. B는 CI에서만 고쳐진다. C는 테스트 코드를 고치는 일이라 이 작업 범위 밖이다
+영향 — Phase 2, `docker-compose.test.yml`
 상태 — active

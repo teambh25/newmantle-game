@@ -29,22 +29,24 @@
 
 ## 3. Plan
 ### Phase 1. 사전 준비 (서버, GitHub 설정)
-- 진행: [ ] 대기
+- 진행: [x] 완료 (2026-12-21)
 - 할 일
-  - [ ] 배포 전용 SSH 키를 새로 만들고, 공개키를 서버 `~/.ssh/authorized_keys`에 추가 (Dec-6)
-  - [ ] GitHub 저장소 Secrets 등록: `DEPLOY_HOST`, `DEPLOY_USER`, `DEPLOY_SSH_KEY`, `DEPLOY_KNOWN_HOSTS`
+  - [x] (2026-12-21) 배포 전용 SSH 키를 새로 만들고, 공개키를 서버 `~/.ssh/authorized_keys`에 추가 (Dec-6)
+  - [x] (2026-12-21) GitHub 저장소 Secrets 등록: `DEPLOY_HOST`, `DEPLOY_USER`, `DEPLOY_SSH_KEY`, `DEPLOY_KNOWN_HOSTS`
     - `DEPLOY_HOST`는 도메인이 아니라 IP를 쓴다. 새 인스턴스로 옮기면 host key가 바뀌어 `DEPLOY_KNOWN_HOSTS`를 어차피 다시 등록해야 하므로 도메인의 이점이 없고, 나중에 도메인 앞에 프록시를 붙여도 SSH가 영향을 받지 않는다. 2026-12-21 `api.newmantle.kr`이 서버 IP를 바로 가리키는 것을 확인했다
     - `DEPLOY_KNOWN_HOSTS`는 `ssh-keyscan -t ed25519 <서버IP>` 출력이다. 서버의 `ssh-keygen -lf /etc/ssh/ssh_host_ed25519_key.pub` 지문과 비교해 확인한다
-  - [ ] 서버에서 비밀번호 없이 `sudo docker`가 되는지 확인
-  - [ ] GitHub 알림 설정 확인: Settings → Notifications → Actions에서 실패한 워크플로 알림(이메일, 모바일)이 켜져 있는지. 따로 알림을 만들지 않고 GitHub 기본 알림을 쓴다
+  - [x] (2026-12-21) 서버에서 비밀번호 없이 `sudo docker`가 되는지 확인. 로컬에서 배포 키로 접속해 `sudo docker`로 서버 컨테이너 목록이 보이는 것을 확인했다
+  - [x] (2026-12-21) GitHub 알림 설정 확인: Settings → Notifications → Actions에서 실패한 워크플로 알림(이메일, 모바일)이 켜져 있는지. 따로 알림을 만들지 않고 GitHub 기본 알림을 쓴다
 - 완료 기준: 로컬에서 배포 전용 키로 `ssh -i <키> ubuntu@<서버> sudo docker compose ps`가 비밀번호 없이 실행된다
 
 ### Phase 2. 테스트 워크플로
-- 진행: [ ] 대기
+- 진행: [~] 진행 중 (2026-12-21)
 - 할 일
-  - [ ] PR과 main push에서 테스트를 돌리는 워크플로. GitHub 실행 서버에서 `docker-compose.test.yml`로 `redis-test`, `postgres-test` 컨테이너를 띄운다. `.env`는 테스트용 값으로 만들어 쓴다 (Dec-8)
-  - [ ] 테스트 전에 postgres가 접속을 받을 때까지 기다린다. `depends_on`은 컨테이너 시작만 기다리고, 통합 테스트 fixture에는 재시도가 없다
-- 완료 기준: PR에서 워크플로가 돌고 로컬과 같은 수의 테스트가 통과한다
+  - [x] (2026-12-21) `.github/workflows/test.yml` 작성. PR(`fastapi/**`, `docker-compose.test.yml`, 워크플로 파일이 바뀐 경우), 배포 워크플로의 호출(`workflow_call`), 수동 실행에서 돈다 (Dec-9). GitHub 실행 서버에서 `docker-compose.test.yml`로 `redis-test`, `postgres-test` 컨테이너를 띄운다. `.env`는 테스트용 값으로 만들어 쓴다 (Dec-8)
+  - [x] (2026-12-21) 테스트 전에 postgres와 redis가 접속을 받을 때까지 기다린다. `docker-compose.test.yml`에 healthcheck를 넣고 `depends_on`을 `service_healthy` 조건으로 바꿨다 (Dec-10)
+  - [x] (2026-12-21) 로컬에서 워크플로와 같은 테스트용 `.env`로 새 컨테이너를 띄워 219개 통과를 확인했다
+  - [ ] PR에서 워크플로가 실제로 도는지 확인
+- 완료 기준: PR에서 워크플로가 돌고 로컬과 같은 수(219개)의 테스트가 통과한다
 
 ### Phase 3. 배포 워크플로
 - 진행: [ ] 대기

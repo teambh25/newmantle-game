@@ -38,7 +38,14 @@ cd fastapi && ruff check --fix && ruff format
 ## Conventions
 
 - **Errors**: Services raise domain exceptions from the `BaseAppException` hierarchy (`app/exceptions`), not `HTTPException`. Routers catch them and translate them into `HTTPException` with the appropriate status code. Add a new exception type only when a caller needs to handle it differently.
-- **Layers**: Repositories only access storage (DB, Redis, quiz files) and return what they read; they may translate driver errors into domain exceptions. Filtering, validation, and consistency checks belong in services. Pure helpers (parsing, formatting) go in `app/utils` or `app/features/common`.
+- **Directories** (`fastapi/app`): decide where code goes by what it knows, not by who shares it.
+  - `cores/`: infrastructure that knows nothing about quizzes or games: config, logging, auth, and how to create or open storage clients (Redis pool, DB engine, read-only SQLite). Test: would it work unchanged in an unrelated project? `cores/` never imports `features/`.
+  - `features/<name>/`: one feature's routers, services and repositories, plus its storage mapping (Redis key patterns, file names, schema, queries). Storage mapping is not a domain rule: it changes when the storage changes, not when the game changes. Only repositories use it.
+  - `features/common/`: storage mapping and repositories used by more than one feature. Code used by a single feature stays in that feature, even if it touches Redis.
+  - `utils/`: pure helpers with no I/O and no game rules (parsing, formatting, today's date).
+  - `lifespan.py` and `dependencies/`: wiring only. They create long-lived resources and per-request objects, so they are the only places that import both `cores/` and `features/`.
+  - `schemas/`: request and response models. `models/`: SQLAlchemy models. `exceptions/`: domain exceptions and their handlers.
+- **Layers**: Repositories only access storage (DB, Redis, quiz files) and return what they read; they may translate driver errors into domain exceptions. Filtering, validation, and consistency checks belong in services. Domain rules (e.g. which dates are playable) belong with the service that enforces them, not in `utils/`.
 - **Config**: Use env vars only for values that differ per environment, or secrets. Fixed paths tied to a docker-compose mount are code constants (e.g. log paths in `app/cores/logging.py`).
 - **Tests**: Use TDD: write a failing test first, make it pass, then refactor. Code that the testing rules exempt from unit tests (simple delegation or mapping) is also exempt from this step. Follow the testing rules in [fastapi/tests/README.md](fastapi/tests/README.md).
 - **Commits**: Conventional Commits with a scope, e.g. `feat(game): ...`, `fix(admin): ...`, `test(stats): ...`, `docs: ...`. Keep commits focused and imperative.

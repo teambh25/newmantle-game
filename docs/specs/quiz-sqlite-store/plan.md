@@ -30,7 +30,7 @@
 
 ## 2. Scope
 - In
-  - 파일 조회 API `GET /admin/quizzes`: 어제 이후 날짜 파일의 quiz 행과 rank 1 행을 읽어 `{date: {word, tag, description}}`로 돌려준다. 올린 파일 확인에 쓴다 (Dec-22, Dec-23)
+  - 파일 조회 API `GET /admin/quizzes`: 어제 이후 날짜 파일의 quiz 행을 읽어 `{date: {word, tag, description}}`로 돌려준다. 올린 파일 확인에 쓴다 (Dec-22, Dec-23, Dec-37)
   - 퀴즈 디렉터리: `./sqlite/data`는 저장소의 `.gitkeep`으로 git이 만들어 pull한 사용자(SSH 사용자) 소유가 된다. 컨테이너에 `:ro`로 mount, 컨테이너 경로는 코드 상수 `QUIZ_DIR` (Dec-24, Dec-29, Dec-31)
   - game v2의 guess·hint·give_up이 SQLite를 동기로 직접 읽는다. worker별 연결·정답 캐시 (Dec-9, Dec-13, Dec-14)
   - 2단계 배포와 Redis 퀴즈 코드·key 정리. 옛 `GET /admin/quizzes/answers`, `DELETE /admin/quizzes/{date}` 삭제 포함 (Dec-15, Dec-23)
@@ -69,8 +69,14 @@
 - 진행: [~] 진행 중
   - [x] (2026-12-21) 코드와 테스트. 날짜별 연결은 `QuizConnections`가 갖고, lifespan에서 만들어 `app.state`에 두고 종료 때 닫는다. 날짜를 새로 열 때 플레이 기간(`PLAYABLE_DAYS`) 밖의 연결을 닫는다. `GameRepo`는 요청마다 만들고 쿼리만 한다. 정답 행은 캐시하지 않는다. service는 동기 `def`다. 파일이 없으면 기억하지 않고 `QuizNotFound`(500)를 낸다 (Dec-33). 전체 테스트 통과
   - [x] (2026-12-21) v1 라우터(410 응답)를 통째로 지웠다. CLAUDE.md의 v1 수정 금지 규칙도 지웠다 (Dec-32)
+  - [x] (2026-12-22) `GET /admin/quizzes`가 rank 1 행을 읽지 않고 quiz 행만 읽는다 (Dec-37)
+  - [x] (2026-12-22) cores에는 SQLite 열기만 두고 퀴즈 파일 지식은 `features/common/quiz_db.py`에 모은다. lifespan을 `app/lifespan.py`로 옮기고 CLAUDE.md에 디렉터리 경계 기준을 적는다 (Dec-39)
   - [ ] Phase 1 완료 확인 뒤 배포. nginx 설정이 바뀌므로 nginx도 다시 읽게 한다
-  - [ ] 배포 전, 로컬에서 같은 입력으로 옛 `QuizBuilder` 결과와 Airflow `.db`가 모든 단어의 score·rank와 정답에서 같은지 비교한다 (Dec-36)
+  - [x] (2026-12-21) 배포 전, 로컬에서 같은 입력으로 옛 `QuizBuilder` 결과와 Airflow `.db`가 모든 단어의 score·rank와 정답에서 같은지 비교한다 (Dec-36)
+    - 방법: 로컬 Postgres로 12-21 퀴즈 JSON을 만들고, 옛 서버(`9de7031`, `PUT /admin/quizzes`로 Redis 등록)와 새 서버(같은 JSON으로 만든 `.db`)에 같은 요청을 보내 응답을 비교했다
+    - 결과: 4,047건(guess 3,044: 1~999위 전부, 순위 밖 2,042, 정답 1, 없는 단어 2 / hint -1·0~1000 / give_up)에서 값 불일치 0. 994~1001위 동점 그룹도 양쪽 모두 999위까지만 순위를 줬다
+    - 차이: hint 1000은 둘 다 422이고 에러 본문 문구만 다르다. 프론트는 상태 코드만 읽는다
+    - 한계: 날짜는 12-21 하나다(옛 업로드가 과거 날짜를 받지 않음). guess는 38만 단어 중 표본이다
   - [ ] 배포 시점에 그날과 전날의 `.db`가 모두 있어야 한다. game은 오늘·어제를 받는다
   - [ ] 배포와 함께 Airflow에서 Redis 갈래(`PUT /admin/quizzes`)와 옛 `GET /admin/quizzes/answers` 호출을 지운다. 남겨 두면 다음 정기 실행(수·금·일 17:00)이 404로 실패한다
 - 목표: game이 파일을 읽고, Redis 퀴즈 쓰기와 조회 코드가 사라진다. 서버는 max_rank 설정을 갖지 않는다 (Dec-9, Dec-10, Dec-15, Dec-23, Dec-26)
@@ -143,3 +149,5 @@
 - worker 수 2 → 1 검토
 - `maxmemory-policy`를 명시적으로 설정할지 검토
 - 오늘 파일 교체 자동 감지(inode 확인). 핫픽스가 잦아지면 다시 본다 (Dec-13)
+- features를 도메인 기준으로 재구성: `quiz/`, `game/`, `stats/`, `outage/`로 나누고 `admin/`은 라우터만 둔다. stats 전용인 `RedisStatKeys`·`redis_scripts`를 stats로, 플레이 기간 규칙(`PLAYABLE_DAYS`, `is_playable`, `dates_to_close`)을 `utils`에서 game으로 옮긴다. 별도 스펙으로 진행 (Dec-39)
+- 퀴즈 파일 상태 점검용 health check API(스키마·게임 쿼리로 읽히는지). 데이터 조회 API와 분리한다 (Dec-37)

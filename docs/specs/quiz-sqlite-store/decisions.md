@@ -284,7 +284,7 @@
 선택: B
 근거: Dec-11의 세 검사 중 바이트 수는 SFTP 크기 비교와 SSH MAC이 대신한다. 도착한 파일이 로컬 파일과 같다는 것이 보장되므로, SQLite가 아닌 파일·WAL·날짜 불일치는 Airflow가 로컬에서 검사한 결과가 서버에서 검사한 결과와 같다. 보내는 쪽이 막지 못하는 것은 서버 코드가 기대하는 스키마와 빌더가 어긋나는 경우 하나다. 평소 업로드는 모두 미래 날짜라 그 날짜가 오기 전에는 아무도 파일을 읽지 않는다. 그래서 rename 뒤에 확인해도 반영 전에 확인한 것과 효과가 같고, 문제가 보이면 그 날짜 전에 다시 올리면 된다. 반영 즉시 사용자에게 보이는 경우는 오늘 날짜 핫픽스뿐이고, 사람이 직접 재시작까지 하는 드문 작업이라 그 자리에서 확인한다. A는 이 드문 경우 하나를 위해 admin 쓰기 API와 테스트를 다시 들인다. C는 스키마 불일치를 그 날짜 게임에서야 알게 된다. 올린 뒤 확인은 서버의 실제 조회 쿼리로 quiz 행과 rank 1 행을 읽는 `GET /admin/quizzes`(Dec-23)로 하고, Airflow는 응답의 정답이 자기가 만든 정답과 같은지 비교한다. 이 비교로 날짜를 잘못 붙여 올린 경우도 드러난다. 2026-12-18 사용자가 B로 확정했다
 영향: Dec-11 대체. Airflow 업로드 전 검증(한글, 정답 제외, 단어 수 ≥ `max_rank`, rank 1..N 연속, WAL 아님, quiz 행 날짜 = 파일 이름 날짜)과 업로드 뒤 GET 비교. 서버의 `validate_quiz_file`은 만들지 않는다. 기존 `validator.validate_quiz`는 Phase 2에서 지운다
-상태: active
+상태: active (`GET /admin/quizzes`가 rank 1 행을 읽는 부분만 Dec-37로 대체)
 
 ### Dec-23. 파일 조회는 `GET /admin/quizzes`로 새로 두고, `DELETE /admin/quizzes/{date}`는 없앤다
 영향도: local · 출처: ai-suggested
@@ -466,4 +466,41 @@
 선택: B
 근거: 확인할 대상은 변환 로직이 같은 결과를 내는지이고, 같은 입력을 두 변환에 넣는 B가 이것을 가장 직접 확인한다. prod를 건드리지 않고 원하는 만큼 다시 돌릴 수 있다. A는 prod Redis가 만들어진 뒤 입력이 다시 생성되면 차이가 변환 때문인지 입력 때문인지 가를 수 없고, 1GB 서버에서 날짜마다 수십만 단어를 읽는다. 파일 전송 자체는 SQLite 파일이 열리는지와 `GET /admin/quizzes`의 정답 비교로 업로드마다 확인되므로 prod 비교가 따로 필요하지 않다. C는 계약 형식만 확인하고 값이 Redis 때와 같은지는 보지 않는다. 부하 테스트는 하지 않는다: 조회 경로가 Redis 왕복에서 로컬 mmap 조회로 짧아져 Redis 때 Locust 결과가 상한이고, 남은 위험(1GB 서버의 메모리, 새 파일의 빈 page cache)은 로컬 부하 테스트로 드러나지 않아 배포 뒤 지표로 본다(ai-suggested, 이 문장만). 2026-12-21 사용자가 B를 제안했다
 영향: Phase 2 배포 전 확인 항목, Phase 2 완료 기준
+상태: active
+
+### Dec-37. `GET /admin/quizzes`는 quiz 행만 읽고 scores는 읽지 않는다
+영향도: local · 출처: user-suggested
+
+문제: 업로드 확인 API가 정답(quiz 행)과 함께 scores의 rank 1 행까지 읽어 스키마를 점검할 것인가
+옵션
+  (A) 지금처럼 game과 같은 쿼리로 rank 1 행도 읽고, 없거나 읽히지 않으면 500을 낸다
+  (B) quiz 행만 읽는다. 응답에 쓰는 것만 읽는다
+선택: B
+근거: rank 1 행은 응답에 들어가지 않고, 빌더와 서버 쿼리가 어긋나는지 보는 점검이었다. 그 어긋남은 Airflow의 업로드 전 검사와 배포 전 정합성 비교(Dec-36)에서 이미 확인했다. 또 데이터 조회 API가 파일 상태 점검까지 맡으면 역할이 섞인다. 그런 점검이 필요해지면 별도의 health check API로 둔다. A는 두 repo가 scores 테이블을 함께 알게 하고, 확인 목적이 이미 다른 곳에서 채워졌다. 2026-12-22 사용자가 B를 제안했다
+영향: `QuizFileRepo.read_quiz`가 `QuizRow | None`을 돌려준다(`QuizFileContent` 삭제), `AdminService.read_quizzes`, `docs/rules/quiz-sqlite.md` 업로드 절차. scores 스키마 어긋남은 이제 그 날짜 게임 요청에서야 드러난다(500). Dec-22 일부 대체
+상태: active
+
+### Dec-38. 퀴즈 파일의 위치·열기·연결 관리는 `app/cores/sqlite.py`에, 스키마와 쿼리는 `features/common/quiz_db.py`에 둔다
+영향도: local · 출처: user-suggested
+
+문제: `features/common/quiz_db.py` 한 곳에 파일 경로, 파일 이름 규칙, 연결 열기, worker별 연결 관리(`QuizConnections`), 스키마, 쿼리가 모두 들어 있다. 어떻게 나눌 것인가
+옵션
+  (A) 그대로 둔다
+  (B) 자원 생명주기(`QUIZ_DIR`, `MMAP_SIZE`, 파일 이름 규칙, `connect_readonly`·`open_readonly`, `QuizConnections`, `create_quiz_connections`)는 `app/cores/sqlite.py`로, 스키마(`QuizRow`)와 쿼리(`read_*`)는 `features/common/quiz_db.py`에 남긴다
+선택: B
+근거: 이 프로젝트는 Redis pool과 DB engine을 `app/cores`에서 만들고, 키 규칙과 쿼리는 features에 둔다. B는 같은 구분을 따르고, `cores/event.py`가 features 모듈을 import하지 않게 된다. 파일 이름 규칙(`YYYY-MM-DD.db`)은 `QuizConnections`가 날짜로 파일을 찾는 데 쓰므로 cores에 함께 둔다. cores가 features를 import하면 의존 방향이 거꾸로 되기 때문이다. A는 한 모듈이 인프라와 저장소 지식을 함께 갖는다. 2026-12-22 사용자가 제안했다
+영향: `app/cores/sqlite.py`(새 파일), `features/common/quiz_db.py`, `cores/event.py`, `dependencies/services.py`, `game/repository.py`, `admin/quiz_file_repo.py`, 테스트 import, `tests/unit/test_quiz_db.py` → `test_sqlite.py`, `docs/rules/quiz-sqlite.md`. Dec-33
+상태: superseded by Dec-39
+
+### Dec-39. cores에는 내용을 모르는 SQLite 열기만 두고, 퀴즈 파일 지식은 `features/common/quiz_db.py`에 모은다. lifespan은 `app/lifespan.py`로 옮긴다
+영향도: significant · 출처: user-suggested
+
+문제: Dec-38로 파일 이름 규칙과 `QuizConnections`를 cores에 두자, 같은 종류의 Redis 키 규칙(`features/common/redis_keys.py`)과 위치가 어긋났고, cores가 게임 규칙(`utils`의 플레이 기간)을 import하게 되었다. cores·features·utils의 경계를 무엇으로 정할 것인가
+옵션
+  (A) Dec-38 유지. 연결 생명주기에 쓰이는 것은 파일 이름 규칙까지 cores에 둔다
+  (B) 무엇을 아는지로 나눈다. cores는 퀴즈를 모르는 인프라(`QUIZ_DIR`, `MMAP_SIZE`, `connect_readonly`, `open_readonly`)만, 파일 이름 규칙·스키마·쿼리·`QuizConnections`·`create_quiz_connections`는 `features/common/quiz_db.py`에 둔다. lifespan은 조립하는 곳이라 `app/lifespan.py`로 옮겨 cores가 features를 import하지 않게 한다
+  (C) features를 도메인 기준(quiz, game, stats, outage, admin은 라우터만)으로 다시 나눈다
+선택: B. C는 Backlog로 미룬다
+근거: 키 규칙과 파일 이름 규칙은 도메인 규칙이 아니라 저장소 매핑이다. 저장소가 바뀌면 바뀌고(Redis→SQLite 때 퀴즈 키가 통째로 사라졌다), 게임 규칙이 바뀌어도 그대로다. 그래서 repository 쪽(features)에 둔다. cores의 기준은 "퀴즈 게임이 아닌 프로젝트에서도 그대로 쓸 수 있는가"다. lifespan은 오래 사는 자원을 만들어 조립하므로 `dependencies/`처럼 cores와 features를 함께 import하는 자리로 본다. cores 밖으로 옮기면 "cores는 features를 import하지 않는다"를 예외 없이 지킬 수 있다. A는 같은 종류의 지식이 두 곳에 나뉜다. C는 `features/common`이 잡동사니가 되는 근본 원인(feature를 도메인이 아니라 API 사용자 기준으로 나눠 admin이 다른 도메인을 만질 때마다 common으로 올라감)을 없애지만, stats·outage까지 건드려 이번 작업 범위를 넘는다. 2026-12-22 사용자가 B와 lifespan 이동을 정하고 C를 Backlog로 보냈다. 경계 기준은 CLAUDE.md Conventions의 Directories에 적었다
+영향: `app/cores/sqlite.py`, `features/common/quiz_db.py`, `app/lifespan.py`(`cores/event.py`에서 이동), `main.py`, `dependencies/services.py`, `game/repository.py`, `admin/quiz_file_repo.py`, 테스트 import, CLAUDE.md. Dec-38 대체
 상태: active

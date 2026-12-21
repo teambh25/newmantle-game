@@ -49,16 +49,18 @@
 - 완료 기준: PR에서 워크플로가 돌고 로컬과 같은 수(219개)의 테스트가 통과한다
 
 ### Phase 3. 배포 워크플로
-- 진행: [ ] 대기
+- 진행: [~] 진행 중 (2026-12-21)
 - 할 일
-  - [ ] main push 중 `fastapi/**`가 바뀐 경우 실행. `fastapi/requirements*.txt`, `fastapi/Dockerfile`만 바뀐 push는 실행하지 않는다. 수동 실행(`workflow_dispatch`)도 허용 (Dec-3)
-  - [ ] 서버 HEAD가 이미 새 커밋이면 재시작하지 않고 성공으로 끝낸다. 직접 배포한 뒤 다시 실행해도 fastapi가 불필요하게 재시작되지 않게 한다
-  - [ ] 테스트 통과 뒤에만 배포
-  - [ ] Airflow 시간대 확인 (Dec-5)
-  - [ ] 서버에서 `git fetch` 뒤 서버 HEAD와 새 커밋 사이의 변경 파일 확인. 대상 밖 파일이 있으면 pull 전에 실패 (Dec-4)
-  - [ ] `git merge --ff-only`, `sudo docker compose restart fastapi`
-  - [ ] 공개 주소 응답 확인 (Dec-7)
-  - [ ] 배포가 겹치지 않게 한 번에 하나만 실행
+  - [x] (2026-12-21) `.github/workflows/deploy.yml` 작성. main push 중 `fastapi/**`가 바뀐 경우 실행. `fastapi/requirements*.txt`, `fastapi/Dockerfile`만 바뀐 push는 실행하지 않는다. 수동 실행(`workflow_dispatch`)도 허용하되 main에서만 배포한다 (Dec-3)
+  - [x] (2026-12-21) 서버 HEAD가 이미 새 커밋이거나 그보다 앞서 있으면 재시작하지 않고 성공으로 끝낸다. 직접 배포한 뒤 다시 실행하거나, 늦게 실행된 이전 커밋의 배포가 새 배포를 되돌리지 않게 한다
+  - [x] (2026-12-21) 테스트 통과 뒤에만 배포. 테스트 워크플로를 `workflow_call`로 불러 `needs`로 잇는다 (Dec-9)
+  - [x] (2026-12-21) Airflow 시간대 확인 (Dec-5)
+  - [x] (2026-12-21) 서버에서 `git fetch` 뒤 서버 HEAD와 새 커밋 사이의 변경 파일 확인. 대상 밖 파일이 있으면 pull 전에 실패 (Dec-4, Dec-11). `docker-compose.test.yml`, `.env.example`, `postgres/create_tables.sql`은 통과시킨다. 서버 checkout이 main이 아니거나 추적 파일에 로컬 변경이 있어도 실패한다
+  - [x] (2026-12-21) `git merge --ff-only`, `sudo -n docker compose restart fastapi`. `fastapi/` 변경이 없으면 재시작하지 않는다. 서버에서 도는 명령은 `.github/scripts/deploy-fastapi.sh`에 두고 SSH 표준 입력으로 보낸다 (Dec-12)
+  - [x] (2026-12-21) 공개 주소 응답 확인 (Dec-7). 3초 간격으로 10번까지 시도
+  - [x] (2026-12-21) 배포가 겹치지 않게 한 번에 하나만 실행 (`concurrency: deploy`, 실행 중인 배포는 취소하지 않는다)
+  - [x] (2026-12-21) 서버 스크립트를 로컬의 가짜 저장소로 검증: 이미 배포됨, 코드만, 문서만, 코드와 compose(멈춤), 코드와 requirements(멈춤), 코드와 테스트 compose와 `.github`, 이전 커밋 재실행, 서버 로컬 변경(멈춤), origin/main에 없는 커밋(멈춤), sudo 실패. Airflow 시간 경계(16:49 통과, 16:50 차단, 17:40 차단, 17:41 통과)
+  - [ ] 머지 후 서버에서 실제 배포 확인 (4. Verification)
 - 완료 기준: 아래 4. Verification의 서버 확인 항목이 모두 통과한다
 
 ## 4. Verification

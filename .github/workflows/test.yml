@@ -33,7 +33,6 @@ jobs:
           cat > .env <<'ENV'
           ADMIN_ID=
           ADMIN_PW=
-          MAX_RANK=999
           JWT_SECRET=
           JWT_ISSUER=
           REDIS_URL=

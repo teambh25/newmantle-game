@@ -19,12 +19,6 @@ class QuizNotFound(BaseAppException):
     pass
 
 
-class QuizValidationError(BaseAppException):
-    """Raised when the quiz data fails domain-specific validation rules."""
-
-    pass
-
-
 class QuizInconsistentError(BaseAppException):
     """Raised when the quiz data is inconsistent."""
 

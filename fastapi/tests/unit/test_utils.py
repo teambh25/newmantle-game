@@ -1,3 +1,5 @@
+import datetime
+
 import pytest
 
 import app.utils as utils
@@ -57,3 +59,29 @@ def test_is_hangul_char(input_char, expected):
 )
 def test_is_hangul_string(input_string, expected):
     assert utils.is_hangul_string(input_string) == expected
+
+
+EVICT_DAY = datetime.date(2099, 1, 10)
+
+
+def day(offset: int) -> datetime.date:
+    return EVICT_DAY + datetime.timedelta(days=offset)
+
+
+@pytest.mark.parametrize(
+    ("open_dates", "opening", "expected"),
+    [
+        ([day(-1)], day(0), []),
+        ([day(-2), day(-1)], day(0), [day(-2)]),
+        ([day(-6), day(-5)], day(0), [day(-6), day(-5)]),
+        ([day(0)], day(-1), []),
+    ],
+    ids=[
+        "keeps_yesterday",
+        "closes_day_before_yesterday_at_midnight",
+        "closes_all_after_idle_days",
+        "keeps_newer_date_when_opening_yesterday",
+    ],
+)
+def test_dates_to_close_keeps_only_dates_still_playable(open_dates, opening, expected):
+    assert sorted(utils.dates_to_close(open_dates, opening)) == expected

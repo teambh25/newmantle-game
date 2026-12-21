@@ -6,7 +6,6 @@ from pydantic_settings import BaseSettings, SettingsConfigDict
 class Configs(BaseSettings):
     admin_id: str
     admin_pw: str
-    max_rank: int
     redis_url: str
     redis_max_conn: int
     allowed_origins: List[str] = []

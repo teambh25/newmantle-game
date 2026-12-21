@@ -1,21 +1,51 @@
-import redis.asyncio as redis
+import datetime
+import sqlite3
+from collections.abc import Callable
+
+import app.exceptions as exc
+from app.features.common.quiz_db import (
+    QuizConnections,
+    QuizRow,
+    read_quiz_row,
+    read_score,
+    read_word_by_rank,
+)
 
 
 class GameRepo:
-    def __init__(self, rd: redis.Redis):
-        self.rd = rd
+    """Reads one date's quiz SQLite file through the worker's open connections.
 
-    async def fetch_key_exists_and_score_rank(
-        self, scores_key: str, word: str
-    ) -> tuple[bool, str | None]:
-        async with self.rd.pipeline(transaction=False) as pipe:
-            await pipe.exists(scores_key)
-            await pipe.hget(scores_key, word)
-            exists, score_rank = await pipe.execute()
-        return bool(exists), score_rank
+    Reads are synchronous on purpose and run inline on the event loop. Each
+    query is one indexed lookup on a memory-mapped local file and takes a few
+    microseconds, while handing it to a thread (asyncio.to_thread) costs more
+    than the query itself and would need connections shared across threads.
+    """
 
-    async def fetch_word_score(self, ranking_key: str, rank: int) -> str | None:
-        return await self.rd.hget(ranking_key, rank)
+    def __init__(self, conns: QuizConnections):
+        self.conns = conns
 
-    async def fetch_answer_by_date(self, answer_key: str) -> str:
-        return await self.rd.get(answer_key)
+    def get_quiz(self, date: datetime.date) -> QuizRow | None:
+        return self._query(date, read_quiz_row, date)
+
+    def get_score(
+        self, date: datetime.date, word: str
+    ) -> tuple[float, int | None] | None:
+        """Return (score, rank) of `word`; rank is None beyond the revealed ranks."""
+        return self._query(date, read_score, word)
+
+    def get_word_by_rank(
+        self, date: datetime.date, rank: int
+    ) -> tuple[str, float] | None:
+        return self._query(date, read_word_by_rank, rank)
+
+    def _query(self, date: datetime.date, read: Callable, arg):
+        conn = self.conns.get(date)
+        if conn is None:
+            raise exc.QuizNotFound(f"Quiz file {date} not found")
+        try:
+            return read(conn, arg)
+        except sqlite3.DatabaseError as e:
+            # Not a SQLite database, or the schema does not match the queries.
+            raise exc.QuizInconsistentError(
+                f"Quiz file {date} is unreadable: {e}"
+            ) from e

@@ -26,10 +26,7 @@ def make_service(mocker, today):
         quiz_file_repo.list_dates.return_value = list(contents)
         quiz_file_repo.read_quiz = mocker.AsyncMock(side_effect=contents.__getitem__)
         return AdminService(
-            admin_repo=mocker.Mock(),
             outage_repo=mocker.Mock(),
-            quiz_builder=mocker.Mock(),
-            validator=mocker.Mock(),
             quiz_file_repo=quiz_file_repo,
             today=today,
         )

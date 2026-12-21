@@ -21,7 +21,7 @@ class AdminService:
         """List the stored quizzes from yesterday onward.
 
         Raises QuizInconsistentError naming the first file that lacks a quiz
-        row or a rank 1 word, since the game cannot serve such a file.
+        row, since the game cannot serve such a file.
         """
         # Files are kept for 30 days, but the game only serves today and
         # yesterday, so older files are left out of the list.
@@ -30,15 +30,11 @@ class AdminService:
         for date in sorted(self.quiz_file_repo.list_dates()):
             if date < since:
                 continue
-            content = await self.quiz_file_repo.read_quiz(date)
-            if content.quiz is None:
+            quiz = await self.quiz_file_repo.read_quiz(date)
+            if quiz is None:
                 raise exc.QuizInconsistentError(f"Quiz file {date} has no quiz row")
-            if content.rank_one is None:
-                raise exc.QuizInconsistentError(f"Quiz file {date} has no rank 1 word")
             answers[date] = schemas.Answer(
-                word=content.quiz.answer,
-                tag=content.quiz.tag,
-                description=content.quiz.description,
+                word=quiz.answer, tag=quiz.tag, description=quiz.description
             )
         return answers
 

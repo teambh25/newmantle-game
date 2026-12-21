@@ -1,0 +1,81 @@
+name: deploy
+
+on:
+  push:
+    branches: [main]
+    # Code-only changes. Image changes (requirements, Dockerfile) are deployed
+    # by hand with a rebuild, so they do not start this workflow on their own.
+    paths:
+      - "fastapi/**"
+      - "!fastapi/requirements*.txt"
+      - "!fastapi/Dockerfile"
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+# One deploy at a time; a queued run waits instead of cancelling a running one.
+concurrency:
+  group: deploy
+  cancel-in-progress: false
+
+jobs:
+  test:
+    uses: ./.github/workflows/test.yml
+
+  deploy:
+    needs: test
+    if: github.ref == 'refs/heads/main'
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v4
+
+      # Airflow registers quizzes at 17:00 KST and flushes stats at 17:30 KST.
+      # A restart then would fail those admin calls, so rerun by hand later.
+      - name: Avoid the Airflow window
+        run: |
+          now=$(TZ=Asia/Seoul date +%H%M)
+          if (( 10#$now >= 1650 && 10#$now <= 1740 )); then
+            echo "::error::It is $now KST, inside the Airflow window (16:50-17:40). Rerun this workflow later."
+            exit 1
+          fi
+
+      - name: Set up SSH
+        env:
+          SSH_KEY: ${{ secrets.DEPLOY_SSH_KEY }}
+          KNOWN_HOSTS: ${{ secrets.DEPLOY_KNOWN_HOSTS }}
+        run: |
+          install -m 700 -d ~/.ssh
+          printf '%s\n' "$SSH_KEY" > ~/.ssh/deploy_key
+          chmod 600 ~/.ssh/deploy_key
+          printf '%s\n' "$KNOWN_HOSTS" > ~/.ssh/known_hosts
+
+      - name: Deploy on the server
+        env:
+          DEPLOY_HOST: ${{ secrets.DEPLOY_HOST }}
+          DEPLOY_USER: ${{ secrets.DEPLOY_USER }}
+        run: |
+          ssh -i ~/.ssh/deploy_key \
+            -o IdentitiesOnly=yes \
+            -o StrictHostKeyChecking=yes \
+            -o BatchMode=yes \
+            -o ConnectTimeout=15 \
+            "$DEPLOY_USER@$DEPLOY_HOST" \
+            "bash -s -- $GITHUB_SHA" < .github/scripts/deploy-fastapi.sh
+
+      # nginx can return 502 for a few seconds while fastapi restarts.
+      - name: Check the public API
+        run: |
+          for i in $(seq 1 10); do
+            code=$(curl -s -o /dev/null -w '%{http_code}' https://api.newmantle.kr/openapi.json || true)
+            echo "attempt $i: $code"
+            [ "$code" = "200" ] && exit 0
+            sleep 3
+          done
+          echo "::error::https://api.newmantle.kr/openapi.json did not return 200"
+          exit 1
+
+      - name: Remove the SSH key
+        if: always()
+        run: rm -f ~/.ssh/deploy_key

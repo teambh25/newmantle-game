@@ -131,3 +131,29 @@
 근거 — 로컬에서 같은 명령으로 테스트할 때도 같은 대기가 적용되고, 워크플로는 기존 명령 하나로 끝난다. B는 CI에서만 고쳐진다. C는 테스트 코드를 고치는 일이라 이 작업 범위 밖이다
 영향 — Phase 2, `docker-compose.test.yml`
 상태 — active
+
+### Dec-11. 서버가 읽지 않는 파일도 통과시키는 파일에 넣는다
+영향도: local · 출처: user-suggested
+
+문제 — Dec-4의 통과 목록에 없는 파일 중, 운영에 영향이 없는 파일을 통과시키나?
+옵션
+  (A) `docker-compose.test.yml`만 추가한다
+  (B) `docker-compose.test.yml`, `.env.example`, `postgres/create_tables.sql`을 추가한다
+  (C) Dec-4 목록을 그대로 둔다
+선택 — B
+근거 — 세 파일 모두 서버에서 실행 중인 서비스가 읽지 않는다. 테스트 compose는 CI와 로컬 테스트에서만 쓰고, `.env.example`과 `create_tables.sql`은 메모용으로 둔 파일이다. C로 두면 이 파일을 바꾼 PR 뒤의 첫 코드 배포가 매번 멈춘다. 처음에는 A를 골라 `.env.example`과 `create_tables.sql`이 바뀌면 서버 `.env`나 Supabase에 직접 반영할 일이 있다는 신호로 멈추게 하려 했으나, 사용자가 두 파일은 메모용이라 멈출 이유가 없다고 해 B로 정했다. 새 필수 설정이 빠진 채 배포되면 fastapi가 시작하지 못해 공개 주소 확인(Dec-7)에서 실패하므로 그때 알 수 있다
+영향 — Dec-4, Phase 3, `.github/scripts/deploy-fastapi.sh`
+상태 — active
+
+### Dec-12. 서버 명령은 저장소의 스크립트로 두고 SSH 표준 입력으로 보낸다
+영향도: local · 출처: ai-selected
+
+문제 — 서버에서 실행할 배포 명령을 어디에 두나?
+옵션
+  (A) `.github/scripts/deploy-fastapi.sh`에 두고, 워크플로가 `ssh ... bash -s -- <커밋> < 스크립트`로 보낸다
+  (B) 워크플로 YAML 안에 명령을 직접 쓴다
+  (C) 서버에 스크립트를 미리 두고 워크플로는 그 스크립트만 부른다
+선택 — A
+근거 — 셸 스크립트라 로컬에서 가짜 저장소로 바로 검증할 수 있고, 배포하려는 커밋의 스크립트가 그대로 실행된다. B는 YAML과 원격 셸의 따옴표가 겹쳐 읽기 어렵고 따로 검증하기 어렵다. C는 스크립트가 바뀔 때마다 서버에 직접 반영해야 하고, 서버의 스크립트와 저장소의 스크립트가 어긋날 수 있다
+영향 — Phase 3
+상태 — active

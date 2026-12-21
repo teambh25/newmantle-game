@@ -118,3 +118,4 @@
 - [x] (2026-12-21) 커널 재부팅: 자동 업데이트로 설치된 `6.8.0-1071-oracle`을 적용하려고 공지 뒤 `sudo reboot`했다. 부팅 뒤 redis, nginx만 올라오고 fastapi, certbot은 멈춰 있어서 `sudo docker compose up -d --no-build`와 `restart nginx`로 올렸다. `uname -r`이 `6.8.0-1071-oracle`이고 서비스 동작 확인
 - [x] (2026-12-21) fastapi, certbot에 `restart: unless-stopped` 붙이기. 2026-12-21 재부팅에서 실제로 두 서비스가 올라오지 않았다. 메모리 부족, `docker.io` 자동 업그레이드, 예고 없는 재부팅 때 누가 직접 올릴 때까지 서비스가 끊긴다. `always`가 아니라 `unless-stopped`인 이유는 점검 때 직접 멈춘 상태를 재부팅 뒤에도 지키기 위해서다. PR #10으로 서버에 반영했고 `docker inspect`에서 두 컨테이너가 `unless-stopped`로 나온다
 - redis `6379:6379`, fastapi `8080:5000` 포트 공개가 필요한지 검토. 컨테이너끼리는 Docker 네트워크로 통신하므로 호스트에 열 필요가 없다. Oracle 보안 목록에서 막혀 있는지 먼저 확인
+- Docker 로그 크기 제한. nginx 접속 로그와 uvicorn 출력이 stdout으로 나가 Docker 로그(`json-file`)에 쌓이는데 기본값은 크기 제한이 없다. 후보는 `docker-compose.yml`에 서비스별 `logging:`(`max-size: 10m`, `max-file: 3`)을 넣는 것. 2026-12-21에 컨테이너를 새로 만들어 하루치를 잴 수 없었으므로, 다음 날 `docker inspect`의 `Created`와 `LogPath` 크기를 보고 한도를 정한다

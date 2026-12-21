@@ -4,9 +4,9 @@ import sqlite3
 from pathlib import Path
 
 import app.exceptions as exc
+from app.cores.sqlite import open_readonly
 from app.features.common.quiz_db import (
     QuizRow,
-    open_readonly,
     parse_quiz_file_date,
     quiz_file_name,
     read_quiz_row,

@@ -4,10 +4,10 @@ from fastapi.middleware.cors import CORSMiddleware
 import app.exceptions as exc
 from app.cores.api_docs import docs_router
 from app.cores.config import configs
-from app.cores.event import lifespan
 from app.features.admin.routers import admin_router
 from app.features.game.v2.routers import game_router_v2
 from app.features.stats.routers import stats_router
+from app.lifespan import lifespan
 
 
 def create_app() -> FastAPI:

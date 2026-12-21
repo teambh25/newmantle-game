@@ -5,7 +5,11 @@ import sqlite3
 
 import pytest
 
-from app.features.common.quiz_db import QuizConnections, quiz_file_name, read_quiz_row
+from app.features.common.quiz_db import (
+    QuizConnections,
+    quiz_file_name,
+    read_quiz_row,
+)
 from tests.integration.quiz_files import write_quiz_file
 
 DATE = datetime.date(2099, 1, 10)

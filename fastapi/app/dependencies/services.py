@@ -5,11 +5,12 @@ from fastapi import Depends, Request
 from sqlalchemy.ext.asyncio import AsyncSession
 
 import app.utils as utils
+from app.cores.sqlite import QUIZ_DIR
 from app.dependencies.database import get_db_session
 from app.dependencies.redis import get_redis_client
 from app.features.admin.quiz_file_repo import QuizFileRepo
 from app.features.admin.service import AdminService
-from app.features.common.quiz_db import QUIZ_DIR, QuizConnections
+from app.features.common.quiz_db import QuizConnections
 from app.features.common.repository import OutageDateRepository
 from app.features.game.repository import GameRepo
 from app.features.game.v2.service import GameServiceV2

@@ -1,5 +1,10 @@
 import datetime
+from collections.abc import Iterable
 from zoneinfo import ZoneInfo
+
+# A quiz is playable on its own date and the day after (today and yesterday,
+# KST).
+PLAYABLE_DAYS = 2
 
 
 def extract_initial_consonant(word: str) -> str:
@@ -57,3 +62,19 @@ def is_today(date: datetime.date, today: datetime.date):
 
 def is_past(date: datetime.date, today: datetime.date):
     return date < today
+
+
+def is_playable(date: datetime.date, today: datetime.date) -> bool:
+    return not is_future(date, today) and (today - date).days < PLAYABLE_DAYS
+
+
+def dates_to_close(
+    open_dates: Iterable[datetime.date], opening: datetime.date
+) -> list[datetime.date]:
+    """Return the open quiz dates that can no longer be played once `opening` is.
+
+    Only playable dates are ever opened, so `opening` is itself playable and
+    anything older than the oldest date playable alongside it is stale.
+    """
+    oldest_kept = opening - datetime.timedelta(days=PLAYABLE_DAYS - 1)
+    return [date for date in open_dates if date < oldest_kept]

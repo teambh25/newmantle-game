@@ -111,7 +111,7 @@
 문제: game v2의 SQLite 조회를 이벤트 루프에서 바로 실행할 것인가, `to_thread`로 넘길 것인가
 옵션
   (A) 동기 직접 호출. worker마다 읽기 전용 커넥션 하나
-  (B) `asyncio.to_thread`. 스레드마다 커넥션
+  (B) `asyncio.to_thread`. 스레드마다 커넥션 (aiosqlite도 연결마다 전용 스레드를 두는 같은 방식이다)
 선택: A
 근거: page cache에 올라온 조회는 기다림 없는 CPU 작업이라, 넘겨주는 비용이 일보다 크다. 로컬 측정(2026-12-18)에서 직접 호출 4.9μs, `to_thread` 73μs였고, 동시 50개 처리량도 직접 호출 80,800 req/s, `to_thread` 11,400 req/s였다. 단어는 B-tree에 가나다순으로 흩어져 있어 하루 1.3만 단어만 쓰여도 리프 페이지 대부분이 읽히지만, 파일이 약 18MB라 전체가 page cache에 올라간다. B가 이득인 경우는 디스크 읽기가 잦을 때뿐이다. B는 sqlite3 커넥션을 스레드끼리 공유할 수 없어 스레드마다 커넥션을 두고 파일 교체 때 각각 다시 열어야 한다. 바꿀 일이 생겨도 repository 안에서 끝난다. 2026-12-18 사용자가 A를 골랐다
 영향: `game/repository.py`. Verification에 배포 후 guess p99와 느린 조회(1ms 초과) 횟수를 둔다. 나빠지면 B로 바꾼다
@@ -127,7 +127,7 @@
 선택: A
 근거: B의 가공값은 Redis가 문자열만 담을 수 있어서 생긴 형태다. B는 `max_rank` 같은 게임 규칙이 Airflow와 서버 양쪽에 생겨 어긋날 수 있고, 규칙을 바꾸면 이미 만든 `.db`를 모두 다시 만들어야 한다. A는 Airflow가 퀴즈 데이터를, 서버가 게임 규칙을 맡아 책임이 나뉜다. 응답 시점의 가공 비용은 숫자 비교·반올림 수준이고, 지금도 Redis 문자열을 쪼개 숫자로 바꾸고 있다. 응답 형식은 바뀌지 않는다. 2026-12-18 사용자가 A를 골랐다
 영향: `quiz_builder.py`와 `RedisQuizData` 직렬화는 없어진다. `game/v2/service.py`의 guess·hint·give_up, worker별 정답 캐시(파일을 열 때 읽고 다시 열 때 갱신), Airflow `.db` 빌더, 서버 검증 범위
-상태: superseded by Dec-26 (rank를 원본 1..N으로 넣는 부분만. 표시 규칙을 서버가 적용하는 원칙은 유효)
+상태: superseded by Dec-26 (rank를 원본 1..N으로 넣는 부분만), superseded by Dec-34 (score 반올림 부분만). -1 표시·정답 판정·초성 힌트를 서버가 적용하는 원칙은 유효
 
 ### Dec-11. 서버 검증은 바이트 수 일치와 읽기 확인 두 가지만 하고, 내용 검증은 Airflow가 한다
 영향도: significant · 출처: ai-suggested
@@ -284,7 +284,7 @@
 선택: B
 근거: Dec-11의 세 검사 중 바이트 수는 SFTP 크기 비교와 SSH MAC이 대신한다. 도착한 파일이 로컬 파일과 같다는 것이 보장되므로, SQLite가 아닌 파일·WAL·날짜 불일치는 Airflow가 로컬에서 검사한 결과가 서버에서 검사한 결과와 같다. 보내는 쪽이 막지 못하는 것은 서버 코드가 기대하는 스키마와 빌더가 어긋나는 경우 하나다. 평소 업로드는 모두 미래 날짜라 그 날짜가 오기 전에는 아무도 파일을 읽지 않는다. 그래서 rename 뒤에 확인해도 반영 전에 확인한 것과 효과가 같고, 문제가 보이면 그 날짜 전에 다시 올리면 된다. 반영 즉시 사용자에게 보이는 경우는 오늘 날짜 핫픽스뿐이고, 사람이 직접 재시작까지 하는 드문 작업이라 그 자리에서 확인한다. A는 이 드문 경우 하나를 위해 admin 쓰기 API와 테스트를 다시 들인다. C는 스키마 불일치를 그 날짜 게임에서야 알게 된다. 올린 뒤 확인은 서버의 실제 조회 쿼리로 quiz 행과 rank 1 행을 읽는 `GET /admin/quizzes`(Dec-23)로 하고, Airflow는 응답의 정답이 자기가 만든 정답과 같은지 비교한다. 이 비교로 날짜를 잘못 붙여 올린 경우도 드러난다. 2026-12-18 사용자가 B로 확정했다
 영향: Dec-11 대체. Airflow 업로드 전 검증(한글, 정답 제외, 단어 수 ≥ `max_rank`, rank 1..N 연속, WAL 아님, quiz 행 날짜 = 파일 이름 날짜)과 업로드 뒤 GET 비교. 서버의 `validate_quiz_file`은 만들지 않는다. 기존 `validator.validate_quiz`는 Phase 2에서 지운다
-상태: active
+상태: active (`GET /admin/quizzes`가 rank 1 행을 읽는 부분만 Dec-37로 대체)
 
 ### Dec-23. 파일 조회는 `GET /admin/quizzes`로 새로 두고, `DELETE /admin/quizzes/{date}`는 없앤다
 영향도: local · 출처: ai-suggested
@@ -399,4 +399,121 @@
 선택: B
 근거: `redis/data`와 같은 모양이고, `.gitignore`의 공통 규칙(`*/data/*`, `!*/data/.gitkeep`)이 그대로 적용되어 `quiz-data` 전용 줄이 필요 없다. C는 다른 폴더가 저장소 이름(`redis/`, `postgres/`)이라 기준이 섞인다. D는 `./fastapi`가 컨테이너 `/src`에 쓰기 가능으로 mount되어 `:ro`가 의미를 잃고 테스트·lint 범위에 들어간다. 컨테이너 경로 `/data/quizzes`와 상수 `QUIZ_DIR`은 컨테이너 안에서 퀴즈라는 뜻이 드러나도록 그대로 둔다. 1단계를 배포하기 전(PR #9 병합 전)이라 서버에서 폴더를 옮길 일이 없다. 2026-12-21 사용자가 B를 골랐다
 영향: Dec-29의 위치 대체(`.gitkeep`으로 만드는 방법은 그대로). `docker-compose.yml` mount, `.gitignore`, `sqlite/data/.gitkeep`, `quiz_db.py` 주석, rules의 디렉터리·cron 경로, plan의 서버 준비·cron·runbook. Airflow `GAME_QUIZ_DIR`을 `<repo>/sqlite/data`로 바꿔야 한다
+상태: active
+
+### Dec-32. v1 game 라우터를 통째로 지운다
+영향도: local · 출처: ai-suggested
+
+문제: v1 hint 라우터가 `Path(le=configs.max_rank)`로 `configs.max_rank`를 쓰는데, Dec-26대로 이 설정을 지우면서 v1을 어떻게 할 것인가
+옵션
+  (A) v1에서 `le=` 한 곳만 지운다. 범위 밖 rank가 422 대신 410을 받는다
+  (B) `configs.max_rank`를 v1 용도로 남긴다
+  (C) v1 라우터(모든 요청에 410을 돌려주는 deprecated 엔드포인트)를 통째로 지운다
+선택: C
+근거: v1은 이미 모든 요청에 410을 돌려줄 뿐 로직이 없다. B는 Dec-26의 "서버는 max_rank 설정을 갖지 않는다"를 v1 하나 때문에 어긴다. A는 쓰이지 않는 라우터를 고치면서 계속 남긴다. C는 v1 호출이 410 안내 대신 404를 받고 v1 호출 경고 로그가 사라지지만, 설정과 코드가 함께 정리된다. CLAUDE.md의 "v1을 수정하지 말 것" 규칙도 대상이 없어져 지운다. 2026-12-21 사용자가 C를 골랐고, 규칙 삭제도 사용자가 요청했다
+영향: `app/features/game/v1/` 삭제, `app/main.py`, CLAUDE.md Rules, Dec-26
+상태: active
+
+### Dec-33. 날짜별 연결은 lifespan에서 만든 `QuizConnections`가 갖고, repo는 요청마다 만들어 쿼리만 한다. 오래된 연결은 플레이 기간 상수로 닫는다
+영향도: local · 출처: ai-suggested
+
+문제: worker별 날짜 연결 캐시를 어디에 두고, "오늘·어제가 아닌 연결"을 오늘 날짜 없이 어떻게 고를 것인가. 정답 행도 캐시할 것인가. 파일이 없을 때는 어떻게 할 것인가. 동기 조회를 service에서 어떻게 부를 것인가
+옵션
+  (A) `GameRepo`가 `{date: (conn, quiz row)}`를 갖고, `get_game_repo`에 `functools.cache`를 붙여 worker당 하나만 만든다. 날짜 D를 열 때 D-1보다 오래된 연결을 닫는 함수를 repo 모듈에 둔다
+  (B) (A)의 `GameRepo`를 lifespan에서 만들어 `app.state`에 둔다
+  (C) 연결만 관리하는 `QuizConnections`(`{date: conn}`)를 `common/quiz_db.py`에 두고 lifespan에서 만든다. `GameRepo`는 요청마다 만들어 연결을 받아 쿼리만 한다. 정답 행은 캐시하지 않는다
+  (D) (C)의 `QuizConnections`를 모듈 전역 인스턴스로 둔다
+  (E) 연결 관리자가 오늘 날짜(시계)를 받아 오늘·어제가 아닌 연결을 닫는다
+선택: C. 플레이 기간 `PLAYABLE_DAYS`와 `is_playable`, `dates_to_close`는 `app/utils`에 두어 service의 날짜 검사와 연결 정리가 같은 상수를 쓴다. service 메서드는 `def`로 둔다
+근거: FastAPI는 `Depends` 함수를 요청마다 부르므로, 상태를 가진 객체는 따로 한 번만 만들어야 한다. A의 `functools.cache`는 기존 패턴(Redis pool·DB engine은 lifespan에서 만들어 `app.state`에 둔다)과 다르다. B는 `cores/event.py`가 feature 계층의 repo를 import하는 어색한 의존을 만들고, repo 하나가 연결 관리와 쿼리를 함께 맡는다. C는 오래 사는 인프라(연결)와 요청 단위 작업(쿼리)을 Redis pool/client, DB engine/session처럼 나눈다. 날짜마다 DB가 달라 일반 pool과 성격은 다르지만, 연결을 들고 있다가 빌려준다는 역할은 같다. D는 코드가 가장 적지만 전역 상태라 라우터 테스트끼리 연결이 공유될 수 있다(테스트 규칙 6). C는 `TestClient` 앱마다 새로 만들고 닫는다. 정답 행은 한 행짜리 테이블의 PK 조회(수 μs)라 캐시가 얻는 것보다 "캐시와 파일이 다를 수 있다"는 경우가 늘어나는 비용이 크다. A의 "D-1"은 service의 플레이 기간(2일)을 따로 하드코딩한 것이라 한 상수로 묶는다. service가 플레이 가능한 날짜만 통과시키므로 여는 날짜는 늘 플레이 가능하고, 열린 연결은 많아야 `PLAYABLE_DAYS + 1`개다. E는 시계가 들어가 테스트가 시간에 묶인다. 파일이 없으면 기억하지 않는다. 핫픽스로 오늘 파일이 늦게 올라와도 다음 요청에서 열기 위해서다. repo가 `QuizNotFound`(500)로 바꾸고, 정답 행이 없으면 repo는 None을 돌려주고 service가 `QuizInconsistentError`를 낸다. 조회는 mmap 파일에 인덱스 조회 한 번(약 3μs)이라 이벤트 루프에서 직접 부른다. `await`할 I/O가 없으므로 service 메서드를 `def`로 두어 동기임을 드러낸다. 2026-12-21 사용자가 A를 검토해 B로, 다시 C로 바꾸게 했고, 테스트를 고려해 D 대신 C를 골랐다
+영향: `common/quiz_db.py`(`QuizConnections`), `cores/event.py` lifespan, `dependencies/services.py`(`get_quiz_connections`, `get_game_repo`), `game/repository.py`, `game/v2/service.py`·`routers.py`, `utils/utils.py`, `docs/rules/quiz-sqlite.md` '파일을 읽을 때', Phase 2
+상태: active
+
+### Dec-34. score 반올림은 서버가 아니라 Airflow가 하고, 파일에는 반올림된 값을 넣는다
+영향도: local · 출처: ai-suggested
+
+문제: Dec-10은 서버가 응답할 때 score를 반올림한다고 정했지만, Airflow Dec-11(2026-12-20)은 Airflow가 반올림 전 점수로 정렬한 뒤 반올림해 파일에 넣기로 했다. 서버 반올림을 남길 것인가
+옵션
+  (A) 서버도 `round(score, 2)`를 계속 한다
+  (B) 서버 반올림을 지우고, 파일의 score를 그대로 응답한다. `.db` 계약에 "score는 소수 둘째 자리로 반올림된 값"을 적는다
+선택: B
+근거: 동점 단어의 순위는 반올림 전 점수로 정해야 하므로, 순위를 정하는 Airflow가 반올림까지 맡는 것이 일관된다(Airflow Dec-11). 파일의 score가 이미 둘째 자리라 A의 서버 반올림은 값을 바꾸지 않는 중복 코드이고, 그 테스트도 실제 파일에 없는 값(`95.456`)에 기대게 된다. 이 결정이 Phase 2 구현 뒤에야 서버 문서에 반영된 것은 Airflow Dec-11이 game 쪽에 "서버 계약 변경 없음"으로 전달되었기 때문이다. 2026-12-21 사용자가 B를 골랐다
+영향: Dec-10의 반올림 부분 대체. `game/v2/service.py`, `common/quiz_db.py` docstring, `docs/rules/quiz-sqlite.md`의 `.db` 계약
+상태: active
+
+
+### Dec-35. guess는 scores를 먼저 읽고, 없을 때만 quiz 행으로 정답을 확인한다. scores에 정답 표시는 두지 않는다
+영향도: local · 출처: user-suggested
+
+문제: 정답이 `scores`에 없으므로 guess는 quiz 행과 scores 두 곳을 읽어야 한다. 지금은 매번 quiz 행을 먼저 읽어 쿼리가 늘 두 번이다. 이것을 줄일 것인가
+옵션
+  (A) 그대로 둔다. quiz 행을 먼저 읽고 정답이 아니면 scores를 읽는다
+  (B) scores를 먼저 읽고, 없을 때만 quiz 행을 읽어 정답인지 본다
+  (C) Redis 때의 정답 indicator처럼 scores에 정답을 표시한다(특수 행이나 열). 어떤 입력이든 쿼리 한 번이다
+선택: B
+근거: 입력 대부분은 순위가 있는 단어이고 정답은 드물다. B는 흔한 경우를 쿼리 한 번으로 끝내고, 정답이 scores에 없다는 계약(Airflow가 업로드 전에 검증)에 기대므로 결과가 A와 같다. 옛 Redis 코드도 scores를 먼저 읽었다. 조회 한 번이 약 3μs라 성능 차이는 사소하지만 계약을 바꾸지 않아 비용이 없다. C는 없는 단어와 정답에서 쿼리 한 번을 더 줄이지만, scores에 뜻이 다른 행이 생겨 정답 행의 score·rank 값, Airflow 빌드와 검증("정답이 scores에 없다"가 뒤집힌다), hint와 admin의 rank 조회가 모두 그 예외를 알아야 한다. 하나라도 놓치면 오류 없이 틀린 응답이 나가므로 이득에 비해 위험이 크다. B에서는 quiz 행이 빠진 파일이 순위 단어 guess로는 드러나지 않지만, 그런 파일은 업로드 직후 `GET /admin/quizzes`가 잡는다. 2026-12-21 사용자가 정답 확인을 뒤로 미루는 안(B)과 indicator(C)를 제안했고 B를 골랐다
+영향: `game/v2/service.py`의 `guess`, 단위 테스트 stub의 `get_score` 기본값(None)
+상태: active
+
+### Dec-36. Redis와 SQLite의 정합성 비교는 prod가 아니라 로컬에서, 같은 입력으로 만든 두 결과를 비교한다
+영향도: local · 출처: user-suggested
+
+문제: 퀴즈 데이터 변환(score 반올림, max_rank 밖 rank를 NULL로, 정답을 scores에서 빼기)이 서버 `QuizBuilder`에서 Airflow로 옮겨갔다. 옮긴 변환이 Redis 때와 같은 결과를 내는지 어디서 어떻게 확인할 것인가
+옵션
+  (A) prod에서 Phase 1 동안 겹치는 Redis 퀴즈 key와 업로드된 `.db`를 날짜마다 모든 단어로 비교한다
+  (B) 로컬에서 같은 입력으로 옛 서버 변환(`QuizBuilder`, git 이력)의 결과와 Airflow가 만든 `.db`를 모든 단어로 비교한다
+  (C) 따로 확인하지 않고 업로드 전 검증과 `GET /admin/quizzes`만 믿는다
+선택: B
+근거: 확인할 대상은 변환 로직이 같은 결과를 내는지이고, 같은 입력을 두 변환에 넣는 B가 이것을 가장 직접 확인한다. prod를 건드리지 않고 원하는 만큼 다시 돌릴 수 있다. A는 prod Redis가 만들어진 뒤 입력이 다시 생성되면 차이가 변환 때문인지 입력 때문인지 가를 수 없고, 1GB 서버에서 날짜마다 수십만 단어를 읽는다. 파일 전송 자체는 SQLite 파일이 열리는지와 `GET /admin/quizzes`의 정답 비교로 업로드마다 확인되므로 prod 비교가 따로 필요하지 않다. C는 계약 형식만 확인하고 값이 Redis 때와 같은지는 보지 않는다. 부하 테스트는 하지 않는다: 조회 경로가 Redis 왕복에서 로컬 mmap 조회로 짧아져 Redis 때 Locust 결과가 상한이고, 남은 위험(1GB 서버의 메모리, 새 파일의 빈 page cache)은 로컬 부하 테스트로 드러나지 않아 배포 뒤 지표로 본다(ai-suggested, 이 문장만). 2026-12-21 사용자가 B를 제안했다
+영향: Phase 2 배포 전 확인 항목, Phase 2 완료 기준
+상태: active
+
+### Dec-37. `GET /admin/quizzes`는 quiz 행만 읽고 scores는 읽지 않는다
+영향도: local · 출처: user-suggested
+
+문제: 업로드 확인 API가 정답(quiz 행)과 함께 scores의 rank 1 행까지 읽어 스키마를 점검할 것인가
+옵션
+  (A) 지금처럼 game과 같은 쿼리로 rank 1 행도 읽고, 없거나 읽히지 않으면 500을 낸다
+  (B) quiz 행만 읽는다. 응답에 쓰는 것만 읽는다
+선택: B
+근거: rank 1 행은 응답에 들어가지 않고, 빌더와 서버 쿼리가 어긋나는지 보는 점검이었다. 그 어긋남은 Airflow의 업로드 전 검사와 배포 전 정합성 비교(Dec-36)에서 이미 확인했다. 또 데이터 조회 API가 파일 상태 점검까지 맡으면 역할이 섞인다. 그런 점검이 필요해지면 별도의 health check API로 둔다. A는 두 repo가 scores 테이블을 함께 알게 하고, 확인 목적이 이미 다른 곳에서 채워졌다. 2026-12-22 사용자가 B를 제안했다
+영향: `QuizFileRepo.read_quiz`가 `QuizRow | None`을 돌려준다(`QuizFileContent` 삭제), `AdminService.read_quizzes`, `docs/rules/quiz-sqlite.md` 업로드 절차. scores 스키마 어긋남은 이제 그 날짜 게임 요청에서야 드러난다(500). Dec-22 일부 대체
+상태: active
+
+### Dec-38. 퀴즈 파일의 위치·열기·연결 관리는 `app/cores/sqlite.py`에, 스키마와 쿼리는 `features/common/quiz_db.py`에 둔다
+영향도: local · 출처: user-suggested
+
+문제: `features/common/quiz_db.py` 한 곳에 파일 경로, 파일 이름 규칙, 연결 열기, worker별 연결 관리(`QuizConnections`), 스키마, 쿼리가 모두 들어 있다. 어떻게 나눌 것인가
+옵션
+  (A) 그대로 둔다
+  (B) 자원 생명주기(`QUIZ_DIR`, `MMAP_SIZE`, 파일 이름 규칙, `connect_readonly`·`open_readonly`, `QuizConnections`, `create_quiz_connections`)는 `app/cores/sqlite.py`로, 스키마(`QuizRow`)와 쿼리(`read_*`)는 `features/common/quiz_db.py`에 남긴다
+선택: B
+근거: 이 프로젝트는 Redis pool과 DB engine을 `app/cores`에서 만들고, 키 규칙과 쿼리는 features에 둔다. B는 같은 구분을 따르고, `cores/event.py`가 features 모듈을 import하지 않게 된다. 파일 이름 규칙(`YYYY-MM-DD.db`)은 `QuizConnections`가 날짜로 파일을 찾는 데 쓰므로 cores에 함께 둔다. cores가 features를 import하면 의존 방향이 거꾸로 되기 때문이다. A는 한 모듈이 인프라와 저장소 지식을 함께 갖는다. 2026-12-22 사용자가 제안했다
+영향: `app/cores/sqlite.py`(새 파일), `features/common/quiz_db.py`, `cores/event.py`, `dependencies/services.py`, `game/repository.py`, `admin/quiz_file_repo.py`, 테스트 import, `tests/unit/test_quiz_db.py` → `test_sqlite.py`, `docs/rules/quiz-sqlite.md`. Dec-33
+상태: superseded by Dec-39
+
+### Dec-39. cores에는 내용을 모르는 SQLite 열기만 두고, 퀴즈 파일 지식은 `features/common/quiz_db.py`에 모은다. lifespan은 `app/lifespan.py`로 옮긴다
+영향도: significant · 출처: user-suggested
+
+문제: Dec-38로 파일 이름 규칙과 `QuizConnections`를 cores에 두자, 같은 종류의 Redis 키 규칙(`features/common/redis_keys.py`)과 위치가 어긋났고, cores가 게임 규칙(`utils`의 플레이 기간)을 import하게 되었다. cores·features·utils의 경계를 무엇으로 정할 것인가
+옵션
+  (A) Dec-38 유지. 연결 생명주기에 쓰이는 것은 파일 이름 규칙까지 cores에 둔다
+  (B) 무엇을 아는지로 나눈다. cores는 퀴즈를 모르는 인프라(`QUIZ_DIR`, `MMAP_SIZE`, `connect_readonly`, `open_readonly`)만, 파일 이름 규칙·스키마·쿼리·`QuizConnections`·`create_quiz_connections`는 `features/common/quiz_db.py`에 둔다. lifespan은 조립하는 곳이라 `app/lifespan.py`로 옮겨 cores가 features를 import하지 않게 한다
+  (C) features를 도메인 기준(quiz, game, stats, outage, admin은 라우터만)으로 다시 나눈다
+선택: B. C는 Backlog로 미룬다
+근거: 키 규칙과 파일 이름 규칙은 도메인 규칙이 아니라 저장소 매핑이다. 저장소가 바뀌면 바뀌고(Redis→SQLite 때 퀴즈 키가 통째로 사라졌다), 게임 규칙이 바뀌어도 그대로다. 그래서 repository 쪽(features)에 둔다. cores의 기준은 "퀴즈 게임이 아닌 프로젝트에서도 그대로 쓸 수 있는가"다. lifespan은 오래 사는 자원을 만들어 조립하므로 `dependencies/`처럼 cores와 features를 함께 import하는 자리로 본다. cores 밖으로 옮기면 "cores는 features를 import하지 않는다"를 예외 없이 지킬 수 있다. A는 같은 종류의 지식이 두 곳에 나뉜다. C는 `features/common`이 잡동사니가 되는 근본 원인(feature를 도메인이 아니라 API 사용자 기준으로 나눠 admin이 다른 도메인을 만질 때마다 common으로 올라감)을 없애지만, stats·outage까지 건드려 이번 작업 범위를 넘는다. 2026-12-22 사용자가 B와 lifespan 이동을 정하고 C를 Backlog로 보냈다. 경계 기준은 CLAUDE.md Conventions의 Directories에 적었다
+영향: `app/cores/sqlite.py`, `features/common/quiz_db.py`, `app/lifespan.py`(`cores/event.py`에서 이동), `main.py`, `dependencies/services.py`, `game/repository.py`, `admin/quiz_file_repo.py`, 테스트 import, CLAUDE.md. Dec-38 대체
+상태: active
+
+### Dec-40. admin 퀴즈 목록 경로는 def로 두고 FastAPI 스레드 풀에서 실행한다
+영향도: local · 출처: user-suggested
+
+문제: `GET /admin/quizzes`의 블로킹 파일 I/O(디렉터리 목록, 날짜별 파일 열기·읽기·닫기)를 어디서 실행할 것인가
+옵션
+  (A) `async def` 라우터에서 repo가 파일마다 `asyncio.to_thread`로 넘긴다 (기존)
+  (B) (A)와 같되 Starlette `run_in_threadpool`을 쓴다
+  (C) router·service·repo를 `def`로 두어 FastAPI가 요청 전체를 스레드 풀에서 실행한다
+선택: C
+근거: 이 경로에는 `await`할 비동기 I/O가 없고 모두 블로킹 동기 I/O다. A는 디렉터리 목록 읽기가 이벤트 루프에서 그대로 돌았고, 파일마다 스레드를 넘기는 코드가 repo에 들어갔다. B는 스레드 풀을 FastAPI 동기 dependency와 하나로 모으지만 나머지 문제는 A와 같다. C는 요청 전체가 FastAPI의 스레드 풀(anyio) 스레드 하나에서 돌아 이벤트 루프를 막지 않고, 코드가 동기임을 그대로 드러낸다. game 조회(Dec-9)는 열어 둔 연결로 수 μs에 끝나 이벤트 루프에서 직접 부르지만, admin은 요청마다 파일을 여닫아 스레드로 넘기는 비용을 낼 만하다. 2026-12-23 사용자가 C를 제안했다
+영향: `admin/routers.py`, `admin/service.py`의 `read_quizzes`, `admin/quiz_file_repo.py`의 `read_quiz`. Dec-9, Dec-37
 상태: active

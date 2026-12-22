@@ -14,13 +14,7 @@ class AuthenticationFailed(BaseAppException):
 
 
 class QuizNotFound(BaseAppException):
-    """Raised when the requested quiz data does not exist in Redis."""
-
-    pass
-
-
-class QuizValidationError(BaseAppException):
-    """Raised when the quiz data fails domain-specific validation rules."""
+    """Raised when the quiz file for the requested date does not exist."""
 
     pass
 

@@ -1,26 +1,15 @@
-import asyncio
 import datetime
 import sqlite3
-from dataclasses import dataclass
 from pathlib import Path
 
 import app.exceptions as exc
+from app.cores.sqlite import open_readonly
 from app.features.common.quiz_db import (
     QuizRow,
-    open_readonly,
     parse_quiz_file_date,
     quiz_file_name,
     read_quiz_row,
-    read_word_by_rank,
 )
-
-
-@dataclass(frozen=True)
-class QuizFileContent:
-    """The rows read from one quiz file; None where the row is missing."""
-
-    quiz: QuizRow | None
-    rank_one: tuple[str, float] | None
 
 
 class QuizFileRepo:
@@ -36,25 +25,16 @@ class QuizFileRepo:
         self.quiz_dir = quiz_dir
 
     def list_dates(self) -> list[datetime.date]:
-        # Listing a small local directory is fast enough to run inline.
         dates = (parse_quiz_file_date(path.name) for path in self.quiz_dir.iterdir())
         return [date for date in dates if date is not None]
 
-    async def read_quiz(self, date: datetime.date) -> QuizFileContent:
-        """Read the quiz row and the rank 1 word of the file for `date`.
-
-        Opening the file can wait on disk reads, so it runs in a worker thread
-        to keep the event loop free for game requests.
-        """
-        return await asyncio.to_thread(_read_quiz, self.quiz_dir, date)
-
-
-def _read_quiz(quiz_dir: Path, date: datetime.date) -> QuizFileContent:
-    try:
-        with open_readonly(quiz_dir / quiz_file_name(date)) as conn:
-            return QuizFileContent(
-                quiz=read_quiz_row(conn, date), rank_one=read_word_by_rank(conn, 1)
-            )
-    except sqlite3.DatabaseError as e:
-        # Not a SQLite database, or the schema does not match the game queries.
-        raise exc.QuizInconsistentError(f"Quiz file {date} is unreadable: {e}") from e
+    def read_quiz(self, date: datetime.date) -> QuizRow | None:
+        """Read the quiz row of the file for `date`, or None if it has none."""
+        try:
+            with open_readonly(self.quiz_dir / quiz_file_name(date)) as conn:
+                return read_quiz_row(conn, date)
+        except sqlite3.DatabaseError as e:
+            # Not a SQLite database, or the quiz table does not match the query.
+            raise exc.QuizInconsistentError(
+                f"Quiz file {date} is unreadable: {e}"
+            ) from e

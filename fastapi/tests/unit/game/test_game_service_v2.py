@@ -4,166 +4,130 @@ import pytest
 
 import app.exceptions as exc
 import app.schemas as schemas
-from app.features.common.redis_keys import ANSWER_INDICATOR, RedisQuizKeys
+from app.features.common.quiz_db import QuizRow
 from app.features.game.repository import GameRepo
 from app.features.game.v2.service import GameServiceV2
 
-
-@pytest.fixture
-def today():
-    return datetime.date(2025, 8, 29)
+TODAY = datetime.date(2025, 8, 29)
+QUIZ = QuizRow(answer="정답", tag="정답 태그", description="정답 설명입니다.")
 
 
 @pytest.fixture
-def mock_game_repo(mocker):
-    return mocker.MagicMock(spec=GameRepo)
+def stub_repo(mocker):
+    repo = mocker.MagicMock(spec=GameRepo)
+    repo.get_quiz.return_value = QUIZ
+    # The answer is never in the scores table, and neither are unknown words.
+    repo.get_score.return_value = None
+    return repo
 
 
 @pytest.fixture
-def mock_answer():
-    return schemas.Answer(word="정답", tag="정답 태그", description="정답 설명입니다.")
+def game_service(stub_repo):
+    return GameServiceV2(stub_repo, TODAY)
 
 
-@pytest.fixture
-def game_service(mock_game_repo, today):
-    return GameServiceV2(mock_game_repo, today)
+def days(n: int) -> datetime.timedelta:
+    return datetime.timedelta(days=n)
+
+
+NOT_ALLOWED_DATES = pytest.mark.parametrize(
+    "date",
+    [TODAY + days(1), TODAY + days(3), TODAY - days(2), TODAY - days(5)],
+    ids=["tomorrow", "future", "day_before_yesterday", "old"],
+)
+ALLOWED_DATES = pytest.mark.parametrize(
+    "date", [TODAY, TODAY - days(1)], ids=["today", "yesterday"]
+)
 
 
 class TestGuess:
-    @pytest.mark.asyncio
-    async def test_success_with_answer(
-        self, game_service, mock_game_repo, mock_answer, today
-    ):
-        """Test the 'guess' method for a answer word."""
-        mock_game_repo.fetch_key_exists_and_score_rank.return_value = (
+    def test_answer_word_returns_answer(self, game_service):
+        result = game_service.guess(TODAY, "정답")
+
+        assert result == (
             True,
-            ANSWER_INDICATOR,
+            None,
+            None,
+            schemas.Answer(
+                word="정답", tag="정답 태그", description="정답 설명입니다."
+            ),
         )
-        mock_game_repo.fetch_answer_by_date.return_value = mock_answer.model_dump_json()
 
-        correct, score, rank, answer = await game_service.guess(today, mock_answer.word)
-        assert (correct, score, rank, answer) == (True, None, None, mock_answer)
+    def test_ranked_word_returns_score_and_rank(self, game_service, stub_repo):
+        stub_repo.get_score.return_value = (95.46, 120)
 
-    @pytest.mark.asyncio
-    async def test_success_with_non_answer(self, game_service, mock_game_repo, today):
-        """Test the 'guess' method for a non-answer word."""
-        mock_game_repo.fetch_key_exists_and_score_rank.return_value = (True, "95.5|120")
+        assert game_service.guess(TODAY, "단어") == (False, 95.46, 120, None)
 
-        correct, score, rank, answer = await game_service.guess(today, "단어")
-        assert (correct, score, rank, answer) == (False, 95.5, 120, None)
-
-    @pytest.mark.parametrize("days", [1, 2, 3])
-    @pytest.mark.asyncio
-    async def test_raises_when_date_not_allowed_future(self, game_service, today, days):
-        """Test the 'guess' method for future dates."""
-        date = today + datetime.timedelta(days=days)
-        with pytest.raises(exc.DateNotAllowed):
-            await game_service.guess(date, "단어")
-
-    @pytest.mark.asyncio
-    async def test_raises_when_date_not_allowed_too_old(self, game_service, today):
-        """Test the 'guess' method for dates beyond the TTL window."""
-        date = today - datetime.timedelta(days=RedisQuizKeys.TTL_DAYS)
-        with pytest.raises(exc.DateNotAllowed):
-            await game_service.guess(date, "단어")
-
-    @pytest.mark.asyncio
-    async def test_raises_when_word_not_found(
-        self, game_service, mock_game_repo, today
+    def test_word_beyond_revealed_ranks_returns_rank_minus_one(
+        self, game_service, stub_repo
     ):
-        """Test the 'guess' method when word doesn't exist in a valid quiz."""
-        mock_game_repo.fetch_key_exists_and_score_rank.return_value = (True, None)
+        stub_repo.get_score.return_value = (10.0, None)
+
+        assert game_service.guess(TODAY, "단어") == (False, 10.0, -1, None)
+
+    def test_unknown_word_raises(self, game_service, stub_repo):
+        stub_repo.get_score.return_value = None
 
         with pytest.raises(exc.WordNotFound):
-            await game_service.guess(today, "없는 단어")
+            game_service.guess(TODAY, "없는단어")
 
-    @pytest.mark.asyncio
-    async def test_raises_when_quiz_not_found(
-        self, game_service, mock_game_repo, today
-    ):
-        """Test the 'guess' method when quiz data is missing for a valid date."""
-        mock_game_repo.fetch_key_exists_and_score_rank.return_value = (False, None)
+    @ALLOWED_DATES
+    def test_allowed_dates_are_served(self, game_service, stub_repo, date):
+        stub_repo.get_score.return_value = (50.0, 3)
 
-        with pytest.raises(RuntimeError):
-            await game_service.guess(today, "단어")
+        assert game_service.guess(date, "단어") == (False, 50.0, 3, None)
+
+    @NOT_ALLOWED_DATES
+    def test_raises_when_date_not_allowed(self, game_service, date):
+        with pytest.raises(exc.DateNotAllowed):
+            game_service.guess(date, "단어")
 
 
 class TestHint:
-    @pytest.mark.asyncio
-    async def test_success_with_answer(self, game_service, mock_game_repo, today):
-        """Test the 'hint' method for answer (rank 0), returns initial consonant."""
-        initial_consonant = "ㅈㄷ"
-        mock_game_repo.fetch_word_score.return_value = initial_consonant
+    def test_rank_zero_returns_initial_consonants_of_answer(self, game_service):
+        assert game_service.hint(TODAY, 0) == ("ㅈㄷ", None)
 
-        hint_word, score = await game_service.hint(today, 0)
-        assert (hint_word, score) == (initial_consonant, None)
+    def test_rank_returns_word_and_score(self, game_service, stub_repo):
+        stub_repo.get_word_by_rank.return_value = ("사과", 98.7)
 
-    @pytest.mark.asyncio
-    async def test_success_with_non_answer(self, game_service, mock_game_repo, today):
-        """Test the 'hint' method for a non-answer rank, returns word and score."""
-        mock_game_repo.fetch_word_score.return_value = "사과|98.7"
+        assert game_service.hint(TODAY, 10) == ("사과", 98.7)
 
-        hint_word, score = await game_service.hint(today, 10)
-        assert (hint_word, score) == ("사과", 98.7)
+    def test_rank_missing_from_file_raises(self, game_service, stub_repo):
+        # Ranks beyond what the file reveals have no row.
+        stub_repo.get_word_by_rank.return_value = None
 
-    @pytest.mark.parametrize("days", [1, 2, 3])
-    @pytest.mark.asyncio
-    async def test_raises_when_date_not_allowed_future(self, game_service, today, days):
-        """Test the 'hint' method for future dates."""
-        date = today + datetime.timedelta(days=days)
+        with pytest.raises(exc.RankNotFound):
+            game_service.hint(TODAY, 1000)
+
+    @NOT_ALLOWED_DATES
+    def test_raises_when_date_not_allowed(self, game_service, date):
         with pytest.raises(exc.DateNotAllowed):
-            await game_service.hint(date, 1)
-
-    @pytest.mark.asyncio
-    async def test_raises_when_date_not_allowed_too_old(self, game_service, today):
-        """Test the 'hint' method for dates beyond the TTL window."""
-        date = today - datetime.timedelta(days=RedisQuizKeys.TTL_DAYS)
-        with pytest.raises(exc.DateNotAllowed):
-            await game_service.hint(date, 1)
-
-    @pytest.mark.asyncio
-    async def test_raises_when_quiz_not_found(
-        self, game_service, mock_game_repo, today
-    ):
-        """Test the 'hint' method when rank data is missing — treated as a data integrity issue."""
-        # rank is validated by the router, so None here means server-side data is missing.
-        mock_game_repo.fetch_word_score.return_value = None
-
-        with pytest.raises(RuntimeError):
-            await game_service.hint(today, 1)
+            game_service.hint(date, 1)
 
 
 class TestGiveUp:
-    @pytest.mark.asyncio
-    async def test_success_with_valid_date(
-        self, game_service, mock_game_repo, mock_answer, today
-    ):
-        """Test the 'give_up' method for a valid date."""
-        mock_game_repo.fetch_answer_by_date.return_value = mock_answer.model_dump_json()
+    def test_returns_answer(self, game_service):
+        assert game_service.give_up(TODAY) == schemas.Answer(
+            word="정답", tag="정답 태그", description="정답 설명입니다."
+        )
 
-        result = await game_service.give_up(today)
-        assert result == mock_answer
-
-    @pytest.mark.parametrize("days", [1, 2, 3])
-    @pytest.mark.asyncio
-    async def test_raises_when_date_not_allowed_future(self, game_service, today, days):
-        """Test the 'give_up' method for future dates."""
-        date = today + datetime.timedelta(days=days)
+    @NOT_ALLOWED_DATES
+    def test_raises_when_date_not_allowed(self, game_service, date):
         with pytest.raises(exc.DateNotAllowed):
-            await game_service.give_up(date)
+            game_service.give_up(date)
 
-    @pytest.mark.asyncio
-    async def test_raises_when_date_not_allowed_too_old(self, game_service, today):
-        """Test the 'give_up' method for dates beyond the TTL window."""
-        date = today - datetime.timedelta(days=RedisQuizKeys.TTL_DAYS)
-        with pytest.raises(exc.DateNotAllowed):
-            await game_service.give_up(date)
 
-    @pytest.mark.asyncio
-    async def test_raises_when_quiz_not_found(
-        self, game_service, mock_game_repo, today
-    ):
-        """Test the 'give_up' method when quiz data is missing for a valid date."""
-        mock_game_repo.fetch_answer_by_date.return_value = None
-        with pytest.raises(RuntimeError):
-            await game_service.give_up(today)
+@pytest.mark.parametrize(
+    "call",
+    [
+        lambda service: service.guess(TODAY, "정답"),
+        lambda service: service.hint(TODAY, 0),
+        lambda service: service.give_up(TODAY),
+    ],
+    ids=["guess", "hint_zero", "give_up"],
+)
+def test_file_without_quiz_row_raises(game_service, stub_repo, call):
+    stub_repo.get_quiz.return_value = None
+
+    with pytest.raises(exc.QuizInconsistentError):
+        call(game_service)

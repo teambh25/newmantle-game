@@ -8,8 +8,8 @@ Redis에 무엇이 들어 있고, 서버와 클라이언트가 어떻게 설정�
 | `user:{id}:quiz:{date}:stat` | 로그인 사용자의 날짜별 기록 | 첫 추측·힌트 시점부터 7일 + 1시간. 정답·포기 시점에 다시 7일 + 1시간 |
 | `guest:{id}:quiz:{date}:stat` | 게스트의 날짜별 기록 | 로그인 사용자 기록과 같다 |
 | `outage:dates` | Supabase `outage_dates`의 캐시(JSON 문자열 하나) | 6시간 |
-| `quiz:{date}:scores`, `:ranking`, `:answers` | 퀴즈 데이터 | 퀴즈 날짜 + 2일 |
-| `quiz:index` | 등록된 퀴즈의 answers 키 목록(set) | TTL 없음. 정답 목록을 조회할 때 만료된 항목을 지운다 |
+| `quiz:{date}:scores`, `:ranking`, `:answers` | 옛 퀴즈 데이터. 2단계 배포부터 쓰지도 읽지도 않는다(퀴즈는 SQLite 파일, `quiz-sqlite.md`) | 퀴즈 날짜 + 2일. 남은 key는 TTL로 사라진다 |
+| `quiz:index` | 옛 answers 키 목록(set). 2단계 배포부터 쓰지 않는다 | TTL 없음. 퀴즈 key가 사라진 뒤 수동으로 `DEL`한다 |
 
 - 로그인 사용자 기록은 Supabase로 flush되기 전까지 **Redis에만 있다**. flush 규칙은 `rules/stat-flush.md`에 있다
 - 게스트 기록은 flush하지 않는다

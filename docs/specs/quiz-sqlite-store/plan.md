@@ -22,7 +22,7 @@
   - `scores(word TEXT PRIMARY KEY CHECK (한글), score REAL NOT NULL, rank INTEGER) WITHOUT ROWID`, `rank`에 `WHERE rank IS NOT NULL` UNIQUE 부분 인덱스. 정답 단어는 넣지 않는다. rank는 1..max_rank로 이어지고 그 밖은 NULL이다. 몇 위까지 공개할지(max_rank)는 Airflow가 정한다
   - `quiz(date TEXT PRIMARY KEY, answer TEXT NOT NULL CHECK (한글), tag TEXT NOT NULL, description TEXT NOT NULL)`. 서버는 파일 이름의 날짜로 `WHERE date = ?` 조회
   - `PRAGMA user_version = 1`, `journal_mode=OFF`(WAL 금지, Dec-19). 빌드·읽기·업로드 규칙은 `docs/rules/quiz-sqlite.md`
-  - 서버가 응답할 때 적용하는 규칙: score 소수 둘째 자리 반올림, NULL rank는 -1, 없는 rank의 hint는 422, 정답 판정은 캐시한 정답과 비교, hint 0은 정답의 초성
+  - 서버가 응답할 때 적용하는 규칙: NULL rank는 -1, 없는 rank의 hint는 422, 정답 판정은 파일의 `quiz.answer`와 비교, hint 0은 정답의 초성. score는 Airflow가 반올림한 값을 그대로 쓴다 (Dec-34)
   - 전달: `sqlite/data/YYYY-MM-DD.db.<uuid>.tmp`로 SFTP `put(confirm=True)` → `posix_rename`으로 `YYYY-MM-DD.db`에 덮어쓰기. 실패하면 임시 파일 삭제 (Dec-21)
 - 참고할 기존 패턴
   - `AdminRepo.upsert_quiz`: 임시에 다 쓰고 검증한 뒤 rename으로 교체한다. 같은 구조를 Airflow의 SFTP 업로드로 옮긴다
@@ -30,9 +30,9 @@
 
 ## 2. Scope
 - In
-  - 파일 조회 API `GET /admin/quizzes`: 어제 이후 날짜 파일의 quiz 행과 rank 1 행을 읽어 `{date: {word, tag, description}}`로 돌려준다. 올린 파일 확인에 쓴다 (Dec-22, Dec-23)
+  - 파일 조회 API `GET /admin/quizzes`: 어제 이후 날짜 파일의 quiz 행을 읽어 `{date: {word, tag, description}}`로 돌려준다. 올린 파일 확인에 쓴다 (Dec-22, Dec-23, Dec-37)
   - 퀴즈 디렉터리: `./sqlite/data`는 저장소의 `.gitkeep`으로 git이 만들어 pull한 사용자(SSH 사용자) 소유가 된다. 컨테이너에 `:ro`로 mount, 컨테이너 경로는 코드 상수 `QUIZ_DIR` (Dec-24, Dec-29, Dec-31)
-  - game v2의 guess·hint·give_up이 SQLite를 동기로 직접 읽는다. worker별 연결·정답 캐시 (Dec-9, Dec-13, Dec-14)
+  - game v2의 guess·hint·give_up이 SQLite를 동기로 직접 읽는다. worker별로 날짜 파일 연결을 열어 두고, 정답 행은 캐시하지 않는다 (Dec-9, Dec-13, Dec-14, Dec-33)
   - 2단계 배포와 Redis 퀴즈 코드·key 정리. 옛 `GET /admin/quizzes/answers`, `DELETE /admin/quizzes/{date}` 삭제 포함 (Dec-15, Dec-23)
   - 운영 문서: 서버 준비(디렉터리), crontab 등록, 오늘 퀴즈 핫픽스 절차 (Dec-13, Dec-14, Dec-24)
 - Out
@@ -50,7 +50,7 @@
 - 완료 기준: 업로드·검증·조회·교체·삭제·전환·경로가 Dec-4~Dec-24로 기록되어 있다
 
 ### Phase 1. 파일 조회 API 배포와 SFTP 업로드 시작 (1단계 배포)
-- 진행: [~] 진행 중 (2026-12-18 업로드 API로 구현했다가 SFTP 직접 업로드로 바꿈. 같은 날 업로드 코드를 걷어내고 mount를 `:ro`로 바꿈)
+- 진행: [x] 완료 (2026-12-18 업로드 API로 구현했다가 SFTP 직접 업로드로 바꿈. 같은 날 업로드 코드를 걷어내고 mount를 `:ro`로 바꿈. 2026-12-21 prod에서 Redis에 있는 오늘~+2일 `.db`를 올리고 `GET /admin/quizzes`로 확인)
 - 목표: Airflow가 `.db`를 SFTP로 올리고 서버 조회 API로 확인할 수 있다. game은 계속 Redis를 읽는다 (Dec-15, Dec-21)
 - 할 일
   - [x] (2026-12-18) 업로드 API로 짰던 미커밋 코드를 걷어낸다: `upload_quiz` 라우터, 서비스의 업로드 메서드, `quiz_file_repo.py`(읽기 부분도 쓸 곳이 없어 파일째 지움), `validate_upload_date`·`validate_quiz_file`과 그 테스트, `test_quiz_upload.py`, Nginx regex location. `common/quiz_db.py`, `.gitignore`는 남긴다 (Dec-21). 2026-12-18 `quiz_dir` 환경변수 설정은 로그 경로처럼 상수 `QUIZ_DIR`로 바꿨다
@@ -63,19 +63,32 @@
   - [x] (2026-12-21) 퀴즈 디렉터리를 `quiz-data/`에서 `sqlite/data/`로 옮긴다. mount는 `./sqlite/data:/data/quizzes:ro`, `.gitignore`는 공통 규칙 `*/data/*`를 쓴다. 배포 후 `ls -ld sqlite/data`로 소유자를 확인한다 (Dec-31)
 - 완료 기준
   - 테스트 통과(`GET /admin/quizzes`: 정상 파일 목록, 어제보다 이전 파일 제외, quiz 행이나 rank 1 행이 없는 파일에서 500)
-  - prod에서 Airflow가 오늘~+7일 `.db`를 SFTP로 올렸고, `GET /admin/quizzes`가 8개 날짜를 돌려주며 정답이 옛 `GET /admin/quizzes/answers`와 같다
+  - prod에서 Airflow가 Redis에 등록된 날짜(오늘~+2일)의 `.db`를 SFTP로 올렸고, `GET /admin/quizzes`가 그 날짜를 모두 돌려주며 정답이 옛 `GET /admin/quizzes/answers`와 같다. 처음에는 오늘~+7일 8개로 잡았지만 Redis에 있는 날짜만 겹치므로 그만큼만 올렸다. 그 뒤 날짜는 정기 실행이 Redis와 `.db`를 함께 올린다
 
 ### Phase 2. game을 SQLite로 전환 (2단계 배포)
-- 진행: [ ] 대기
+- 진행: [~] 진행 중
+  - [x] (2026-12-21) 코드와 테스트. 날짜별 연결은 `QuizConnections`가 갖고, lifespan에서 만들어 `app.state`에 두고 종료 때 닫는다. 날짜를 새로 열 때 플레이 기간(`PLAYABLE_DAYS`) 밖의 연결을 닫는다. `GameRepo`는 요청마다 만들고 쿼리만 한다. 정답 행은 캐시하지 않는다. service는 동기 `def`다. 파일이 없으면 기억하지 않고 `QuizNotFound`(500)를 낸다 (Dec-33). 전체 테스트 통과
+  - [x] (2026-12-21) v1 라우터(410 응답)를 통째로 지웠다. CLAUDE.md의 v1 수정 금지 규칙도 지웠다 (Dec-32)
+  - [x] (2026-12-22) `GET /admin/quizzes`가 rank 1 행을 읽지 않고 quiz 행만 읽는다 (Dec-37)
+  - [x] (2026-12-22) cores에는 SQLite 열기만 두고 퀴즈 파일 지식은 `features/common/quiz_db.py`에 모은다. lifespan을 `app/lifespan.py`로 옮기고 CLAUDE.md에 디렉터리 경계 기준을 적는다 (Dec-39)
+  - [ ] Phase 1 완료 확인 뒤 배포. nginx 설정이 바뀌므로 nginx도 다시 읽게 한다
+  - [x] (2026-12-21) 배포 전, 로컬에서 같은 입력으로 옛 `QuizBuilder` 결과와 Airflow `.db`가 모든 단어의 score·rank와 정답에서 같은지 비교한다 (Dec-36)
+    - 방법: 로컬 Postgres로 12-21 퀴즈 JSON을 만들고, 옛 서버(`9de7031`, `PUT /admin/quizzes`로 Redis 등록)와 새 서버(같은 JSON으로 만든 `.db`)에 같은 요청을 보내 응답을 비교했다
+    - 결과: 4,047건(guess 3,044: 1~999위 전부, 순위 밖 2,042, 정답 1, 없는 단어 2 / hint -1·0~1000 / give_up)에서 값 불일치 0. 994~1001위 동점 그룹도 양쪽 모두 999위까지만 순위를 줬다
+    - 차이: hint 1000은 둘 다 422이고 에러 본문 문구만 다르다. 프론트는 상태 코드만 읽는다
+    - 한계: 날짜는 12-21 하나다(옛 업로드가 과거 날짜를 받지 않음). guess는 38만 단어 중 표본이다
+  - [ ] 배포 시점에 그날과 전날의 `.db`가 모두 있어야 한다. game은 오늘·어제를 받는다
+  - [ ] 배포와 함께 Airflow에서 Redis 갈래(`PUT /admin/quizzes`)와 옛 `GET /admin/quizzes/answers` 호출을 지운다. 남겨 두면 다음 정기 실행(수·금·일 17:00)이 404로 실패한다
 - 목표: game이 파일을 읽고, Redis 퀴즈 쓰기와 조회 코드가 사라진다. 서버는 max_rank 설정을 갖지 않는다 (Dec-9, Dec-10, Dec-15, Dec-23, Dec-26)
 - 할 일
-  - `game/repository.py`: worker별 `{date: (conn, answer)}` 캐시. 그 날짜의 첫 요청에서 `open_readonly`(`mode=ro&immutable=1`, mmap 64MB)로 열고, 새 날짜를 열 때 오늘·어제가 아닌 연결을 닫는다. 무효화 로직은 두지 않는다
-  - `game/v2/service.py`: guess·hint·give_up에 표시 규칙 적용. 응답 형식은 그대로. NULL rank는 -1, 파일에 없는 rank의 hint는 도메인 예외 → 라우터가 422 `Invalid hint request` (Dec-26)
+  - `common/quiz_db.py`의 `QuizConnections`: worker별 `{date: conn}`. 그 날짜의 첫 요청에서 `mode=ro&immutable=1`, mmap 64MB로 열고, 새 날짜를 열 때 오늘·어제가 아닌 연결을 닫는다. 무효화 로직은 두지 않는다. `game/repository.py`는 요청마다 만들어 쿼리만 한다 (Dec-33)
+  - `game/v2/service.py`: guess는 scores를 먼저 읽고 없을 때만 quiz 행으로 정답을 확인한다 (Dec-35). guess·hint·give_up에 표시 규칙 적용(score 반올림은 Airflow, Dec-34). 응답 형식은 그대로. NULL rank는 -1, 파일에 없는 rank의 hint는 도메인 예외 → 라우터가 422 `Invalid hint request` (Dec-26)
   - `configs.max_rank`와 hint 라우터의 `Path(le=max_rank)`를 지운다(`ge=0`은 남김). `docs/api/game-v2.md`의 rank 범위 422 본문을 고친다 (Dec-26)
-  - 지운다: 옛 `PUT /admin/quizzes`, `GET /admin/quizzes/answers`, `DELETE /admin/quizzes/{date}`, `QuizBuilder`, `RedisQuizData`, `Validator` 클래스 전체(`validate_quiz`·`validate_delete_date`·`validate_deleted_cnt`)와 DI 연결(`get_admin_service`의 `validator` 인자), `test_admin_validator.py` (Dec-28), Redis 퀴즈 key 코드(`fetch_all_answers` 포함), Nginx `location = /admin/quizzes`
+  - 지운다: v1 라우터 전체 (Dec-32), 옛 `PUT /admin/quizzes`, `GET /admin/quizzes/answers`, `DELETE /admin/quizzes/{date}`, `QuizBuilder`, `RedisQuizData`, `Validator` 클래스 전체(`validate_quiz`·`validate_delete_date`·`validate_deleted_cnt`)와 DI 연결(`get_admin_service`의 `validator` 인자), `test_admin_validator.py` (Dec-28), Redis 퀴즈 key 코드(`fetch_all_answers` 포함), Nginx `location = /admin/quizzes`
 - 완료 기준
   - 테스트 통과(guess 적중·정답·없는 단어·공개 범위 밖 단어, hint 0과 rank·범위 밖 rank 422, give_up, 파일 없는 날짜, 표시 규칙, 연결 정리)
   - prod 전환 직후 guess·hint·give_up이 Redis 때와 같은 응답을 준다(같은 날짜 샘플 비교)
+  - 배포 뒤 fastapi 메모리(`docker stats`), 5xx, 응답 시간이 전환 전 수준이다. 부하 테스트는 하지 않는다 (Dec-36)
 
 ### Phase 3. 운영 정리
 - 진행: [ ] 대기
@@ -83,7 +96,7 @@
 - 할 일
   - 기존 Redis 퀴즈 key가 TTL로 사라진 뒤(2단계 후 최대 약 9일) `DEL quiz:index`
   - SSH 사용자의 crontab에 `0 4 * * * find <repo>/sqlite/data -type f ! -name .gitkeep -mtime +30 -delete` 등록, runbook에 기록 (Dec-14, Dec-24, Dec-31)
-  - runbook: 서버를 새로 만들 때 저장소를 SSH 사용자로 clone한다(`sqlite/data/`가 그 사용자 소유로 생긴다). 오늘 퀴즈 핫픽스는 Airflow `upsert_answer`(또는 `quiz_register_producer`)를 오늘 날짜로 돌려 올린 뒤 사람이 `docker-compose restart fastapi` (Dec-13, Dec-29, Dec-30)
+  - runbook: 서버를 새로 만들 때 저장소를 SSH 사용자로 clone한다(`sqlite/data/`가 그 사용자 소유로 생긴다). 오늘 퀴즈 핫픽스는 Airflow `upsert_answer`(또는 `quiz_register_producer`)를 오늘 날짜로 돌려 올린 뒤 사람이 `docker compose restart fastapi` (Dec-13, Dec-29, Dec-30)
 - 완료 기준
   - SSH에서 `redis-cli --scan --pattern 'quiz:*'`가 아무것도 내지 않는다 (Dec-23)
   - Redis `used_memory`가 기록 key 수준으로 줄었다
@@ -128,7 +141,7 @@
 - 교체: 임시 파일을 rename으로 `YYYY-MM-DD.db`에 덮어쓰는 것. 원자적이고, 열려 있는 연결은 예전 파일을 계속 읽는다
 - 올린 뒤 확인: Airflow가 업로드 뒤 `GET /admin/quizzes`를 불러 응답의 정답이 자기가 만든 정답과 같은지 비교하는 것
 - 1단계·2단계 배포: Dec-15의 전환 순서. 1단계는 파일 조회 API와 SFTP 업로드, 2단계는 game 전환과 Redis 퀴즈 코드 삭제
-- 연결 캐시: worker마다 두는 `{date: (conn, answer)}` dict. 날짜별 파일의 연결을 키로 찾아 다시 쓰고, 오늘·어제가 아닌 항목은 닫는다. 같은 DB로 가는 연결 여러 개를 빌려주고 돌려받는 커넥션 풀과 다르다. 연결끼리 바꿔 쓸 수 없고 빌림·반납도 없다
+- 연결 캐시: worker마다 두는 `{date: conn}` dict(`QuizConnections`). 날짜별 파일의 연결을 키로 찾아 다시 쓰고, 오늘·어제가 아닌 항목은 닫는다. 같은 DB로 가는 연결 여러 개를 빌려주고 돌려받는 커넥션 풀과 다르다. 연결끼리 바꿔 쓸 수 없고 빌림·반납도 없다
 
 ## 7. Backlog
 - 로그 포맷에 PID 추가(worker별 원인 구분)
@@ -136,3 +149,5 @@
 - worker 수 2 → 1 검토
 - `maxmemory-policy`를 명시적으로 설정할지 검토
 - 오늘 파일 교체 자동 감지(inode 확인). 핫픽스가 잦아지면 다시 본다 (Dec-13)
+- features를 도메인 기준으로 재구성: `docs/todo/domain-features.md`로 옮김 (Dec-39)
+- 퀴즈 파일 상태 점검 API: `docs/todo/quiz-file-health-check.md`로 옮김 (Dec-37)

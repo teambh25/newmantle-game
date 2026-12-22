@@ -94,7 +94,7 @@
 - 진행: [ ] 대기
 - 목표: 남은 Redis 퀴즈 key와 수동 작업을 정리한다
 - 할 일
-  - 기존 Redis 퀴즈 key가 TTL로 사라진 뒤(2단계 후 최대 약 9일) `DEL quiz:index`
+  - 기존 Redis 퀴즈 key가 TTL로 사라진 뒤(배포 시점 TTL로는 12-25 자정 무렵) `DEL quiz:index`
   - SSH 사용자의 crontab에 `0 4 * * * find <repo>/sqlite/data -type f ! -name .gitkeep -mtime +30 -delete` 등록, runbook에 기록 (Dec-14, Dec-24, Dec-31)
   - runbook: 서버를 새로 만들 때 저장소를 SSH 사용자로 clone한다(`sqlite/data/`가 그 사용자 소유로 생긴다). 오늘 퀴즈 핫픽스는 Airflow `upsert_answer`(또는 `quiz_register_producer`)를 오늘 날짜로 돌려 올린 뒤 사람이 `docker compose restart fastapi` (Dec-13, Dec-29, Dec-30)
 - 완료 기준
@@ -124,6 +124,8 @@
   - SFTP 업로드 중 guess p99가 평소와 같다(업로드가 앱을 거치지 않으므로 디스크 쓰기 영향만 본다)
   - 시스템 스왑 사용량과 worker RSS가 등록 전후로 커지지 않는다
   - 실제 어휘로 만든 `.db` 크기
+  - 2026-12-23 배포 직후 Redis: `used_memory` 53.74MiB, `used_memory_rss` 32.94MiB, `maxmemory` 256MiB. 새 퀴즈 등록이 멈춰 남은 건 12-22·12-23 퀴즈 key 2일 치(약 52.8MiB)뿐이다. rss가 used보다 작은 것은 손대지 않는 퀴즈 key 일부가 스왑에 나가 있기 때문으로 본다
+  - 같은 날 `quiz:*` key 7개, TTL은 약 21시간(12-22 key)과 약 45시간(12-23 key)으로 그 날짜가 어제에서도 빠지는 자정 무렵 사라진다. `free -h` 스왑 163MiB 사용(전환 전 590MiB), available 377MiB
 - 환경 확인
   - 서버 이미지 SQLite 버전에서 CHECK 제약의 한글 GLOB 범위가 같게 동작한다(로컬 3.37.2)
   - 서버 sshd가 `posix-rename@openssh.com` 확장을 지원한다(OpenSSH면 지원)

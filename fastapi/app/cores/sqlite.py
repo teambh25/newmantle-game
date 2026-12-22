@@ -17,6 +17,9 @@ QUIZ_DIR = Path("/data/quizzes")
 # only the file's size (about 10MB now) and pages are shared with the OS page
 # cache, so mmap skips copying each page into SQLite's own cache. 64MB leaves
 # room for the word pool to grow about 3x; any part beyond it is read normally.
+# Largest value a SQLite INTEGER can hold; binding a larger int raises OverflowError.
+SQLITE_MAX_INTEGER = 2**63 - 1
+
 MMAP_SIZE = 64 * 1024 * 1024
 
 

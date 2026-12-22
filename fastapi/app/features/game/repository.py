@@ -3,6 +3,7 @@ import sqlite3
 from collections.abc import Callable
 
 import app.exceptions as exc
+from app.cores.sqlite import SQLITE_MAX_INTEGER
 from app.features.common.quiz_db import (
     QuizConnections,
     QuizRow,
@@ -36,6 +37,9 @@ class GameRepo:
     def get_word_by_rank(
         self, date: datetime.date, rank: int
     ) -> tuple[str, float] | None:
+        # No row can hold a rank SQLite cannot store, and binding one would raise.
+        if rank > SQLITE_MAX_INTEGER:
+            return None
         return self._query(date, read_word_by_rank, rank)
 
     def _query(self, date: datetime.date, read: Callable, arg):

@@ -61,8 +61,8 @@ def test_get_score(repo, tmp_path, word, expected):
 
 @pytest.mark.parametrize(
     ("rank", "expected"),
-    [(2, ("배", 80.0)), (3, None)],
-    ids=["ranked", "beyond_max_rank"],
+    [(2, ("배", 80.0)), (3, None), (2**63, None)],
+    ids=["ranked", "beyond_max_rank", "beyond_sqlite_integer"],
 )
 def test_get_word_by_rank(repo, tmp_path, rank, expected):
     write_quiz_file(tmp_path, DATE)

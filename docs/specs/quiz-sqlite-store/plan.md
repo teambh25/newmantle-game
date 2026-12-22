@@ -71,7 +71,7 @@
   - [x] (2026-12-21) v1 라우터(410 응답)를 통째로 지웠다. CLAUDE.md의 v1 수정 금지 규칙도 지웠다 (Dec-32)
   - [x] (2026-12-22) `GET /admin/quizzes`가 rank 1 행을 읽지 않고 quiz 행만 읽는다 (Dec-37)
   - [x] (2026-12-22) cores에는 SQLite 열기만 두고 퀴즈 파일 지식은 `features/common/quiz_db.py`에 모은다. lifespan을 `app/lifespan.py`로 옮기고 CLAUDE.md에 디렉터리 경계 기준을 적는다 (Dec-39)
-  - [ ] Phase 1 완료 확인 뒤 배포. nginx 설정이 바뀌므로 nginx도 다시 읽게 한다
+  - [x] (2026-12-23) Phase 1 완료 확인 뒤 배포. nginx 설정이 바뀌므로 nginx도 다시 읽게 한다. PR #13 머지 뒤 자동 배포가 `nginx/newmantle.conf` 때문에 pull 전에 멈춰, 서버에서 직접 `git pull --ff-only`(`e82d22a` → `8d93d67`), `docker compose restart fastapi`, `nginx -t`, `nginx -s reload`로 배포했다. 공개 주소 200과 앱 동작을 확인했다
   - [x] (2026-12-21) 배포 전, 로컬에서 같은 입력으로 옛 `QuizBuilder` 결과와 Airflow `.db`가 모든 단어의 score·rank와 정답에서 같은지 비교한다 (Dec-36)
     - 방법: 로컬 Postgres로 12-21 퀴즈 JSON을 만들고, 옛 서버(`9de7031`, `PUT /admin/quizzes`로 Redis 등록)와 새 서버(같은 JSON으로 만든 `.db`)에 같은 요청을 보내 응답을 비교했다
     - 결과: 4,047건(guess 3,044: 1~999위 전부, 순위 밖 2,042, 정답 1, 없는 단어 2 / hint -1·0~1000 / give_up)에서 값 불일치 0. 994~1001위 동점 그룹도 양쪽 모두 999위까지만 순위를 줬다

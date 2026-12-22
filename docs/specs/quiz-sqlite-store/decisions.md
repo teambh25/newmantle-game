@@ -111,7 +111,7 @@
 문제: game v2의 SQLite 조회를 이벤트 루프에서 바로 실행할 것인가, `to_thread`로 넘길 것인가
 옵션
   (A) 동기 직접 호출. worker마다 읽기 전용 커넥션 하나
-  (B) `asyncio.to_thread`. 스레드마다 커넥션
+  (B) `asyncio.to_thread`. 스레드마다 커넥션 (aiosqlite도 연결마다 전용 스레드를 두는 같은 방식이다)
 선택: A
 근거: page cache에 올라온 조회는 기다림 없는 CPU 작업이라, 넘겨주는 비용이 일보다 크다. 로컬 측정(2026-12-18)에서 직접 호출 4.9μs, `to_thread` 73μs였고, 동시 50개 처리량도 직접 호출 80,800 req/s, `to_thread` 11,400 req/s였다. 단어는 B-tree에 가나다순으로 흩어져 있어 하루 1.3만 단어만 쓰여도 리프 페이지 대부분이 읽히지만, 파일이 약 18MB라 전체가 page cache에 올라간다. B가 이득인 경우는 디스크 읽기가 잦을 때뿐이다. B는 sqlite3 커넥션을 스레드끼리 공유할 수 없어 스레드마다 커넥션을 두고 파일 교체 때 각각 다시 열어야 한다. 바꿀 일이 생겨도 repository 안에서 끝난다. 2026-12-18 사용자가 A를 골랐다
 영향: `game/repository.py`. Verification에 배포 후 guess p99와 느린 조회(1ms 초과) 횟수를 둔다. 나빠지면 B로 바꾼다
@@ -503,4 +503,17 @@
 선택: B. C는 Backlog로 미룬다
 근거: 키 규칙과 파일 이름 규칙은 도메인 규칙이 아니라 저장소 매핑이다. 저장소가 바뀌면 바뀌고(Redis→SQLite 때 퀴즈 키가 통째로 사라졌다), 게임 규칙이 바뀌어도 그대로다. 그래서 repository 쪽(features)에 둔다. cores의 기준은 "퀴즈 게임이 아닌 프로젝트에서도 그대로 쓸 수 있는가"다. lifespan은 오래 사는 자원을 만들어 조립하므로 `dependencies/`처럼 cores와 features를 함께 import하는 자리로 본다. cores 밖으로 옮기면 "cores는 features를 import하지 않는다"를 예외 없이 지킬 수 있다. A는 같은 종류의 지식이 두 곳에 나뉜다. C는 `features/common`이 잡동사니가 되는 근본 원인(feature를 도메인이 아니라 API 사용자 기준으로 나눠 admin이 다른 도메인을 만질 때마다 common으로 올라감)을 없애지만, stats·outage까지 건드려 이번 작업 범위를 넘는다. 2026-12-22 사용자가 B와 lifespan 이동을 정하고 C를 Backlog로 보냈다. 경계 기준은 CLAUDE.md Conventions의 Directories에 적었다
 영향: `app/cores/sqlite.py`, `features/common/quiz_db.py`, `app/lifespan.py`(`cores/event.py`에서 이동), `main.py`, `dependencies/services.py`, `game/repository.py`, `admin/quiz_file_repo.py`, 테스트 import, CLAUDE.md. Dec-38 대체
+상태: active
+
+### Dec-40. admin 퀴즈 목록 경로는 def로 두고 FastAPI 스레드 풀에서 실행한다
+영향도: local · 출처: user-suggested
+
+문제: `GET /admin/quizzes`의 블로킹 파일 I/O(디렉터리 목록, 날짜별 파일 열기·읽기·닫기)를 어디서 실행할 것인가
+옵션
+  (A) `async def` 라우터에서 repo가 파일마다 `asyncio.to_thread`로 넘긴다 (기존)
+  (B) (A)와 같되 Starlette `run_in_threadpool`을 쓴다
+  (C) router·service·repo를 `def`로 두어 FastAPI가 요청 전체를 스레드 풀에서 실행한다
+선택: C
+근거: 이 경로에는 `await`할 비동기 I/O가 없고 모두 블로킹 동기 I/O다. A는 디렉터리 목록 읽기가 이벤트 루프에서 그대로 돌았고, 파일마다 스레드를 넘기는 코드가 repo에 들어갔다. B는 스레드 풀을 FastAPI 동기 dependency와 하나로 모으지만 나머지 문제는 A와 같다. C는 요청 전체가 FastAPI의 스레드 풀(anyio) 스레드 하나에서 돌아 이벤트 루프를 막지 않고, 코드가 동기임을 그대로 드러낸다. game 조회(Dec-9)는 열어 둔 연결로 수 μs에 끝나 이벤트 루프에서 직접 부르지만, admin은 요청마다 파일을 여닫아 스레드로 넘기는 비용을 낼 만하다. 2026-12-23 사용자가 C를 제안했다
+영향: `admin/routers.py`, `admin/service.py`의 `read_quizzes`, `admin/quiz_file_repo.py`의 `read_quiz`. Dec-9, Dec-37
 상태: active

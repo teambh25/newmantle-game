@@ -18,8 +18,10 @@ class GameRepo:
 
     Reads are synchronous on purpose and run inline on the event loop. Each
     query is one indexed lookup on a memory-mapped local file and takes a few
-    microseconds, while handing it to a thread (asyncio.to_thread) costs more
-    than the query itself and would need connections shared across threads.
+    microseconds, while handing it to a thread pool (asyncio.to_thread or
+    aiosqlite) costs more than the query itself and would need connections
+    shared across threads. This holds while the file stays in the page cache;
+    if reads start hitting the disk often, moving them to a thread pays off.
     """
 
     def __init__(self, conns: QuizConnections):

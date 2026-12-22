@@ -27,33 +27,29 @@ def test_list_dates_returns_only_dated_quiz_files(repo, tmp_path):
     assert sorted(repo.list_dates()) == [DATE, next_day]
 
 
-@pytest.mark.asyncio
-async def test_read_quiz_returns_quiz_row(repo, tmp_path):
+def test_read_quiz_returns_quiz_row(repo, tmp_path):
     write_quiz_file(tmp_path, DATE)
 
-    assert await repo.read_quiz(DATE) == QuizRow(
+    assert repo.read_quiz(DATE) == QuizRow(
         answer="정답", tag="랜덤", description="설명"
     )
 
 
-@pytest.mark.asyncio
-async def test_read_quiz_returns_none_for_missing_row(repo, tmp_path):
+def test_read_quiz_returns_none_for_missing_row(repo, tmp_path):
     write_quiz_file(tmp_path, DATE, with_rows=False)
 
-    assert await repo.read_quiz(DATE) is None
+    assert repo.read_quiz(DATE) is None
 
 
-@pytest.mark.asyncio
-async def test_read_quiz_ignores_quiz_row_of_another_date(repo, tmp_path):
+def test_read_quiz_ignores_quiz_row_of_another_date(repo, tmp_path):
     # A file built for another date but uploaded under this date's name.
     write_quiz_file(tmp_path, DATE, quiz_date=DATE + datetime.timedelta(days=1))
 
-    assert await repo.read_quiz(DATE) is None
+    assert repo.read_quiz(DATE) is None
 
 
-@pytest.mark.asyncio
-async def test_read_quiz_raises_with_date_when_file_is_not_sqlite(repo, tmp_path):
+def test_read_quiz_raises_with_date_when_file_is_not_sqlite(repo, tmp_path):
     (tmp_path / quiz_file_name(DATE)).write_bytes(b"not sqlite" * 100)
 
     with pytest.raises(exc.QuizInconsistentError, match=DATE.isoformat()):
-        await repo.read_quiz(DATE)
+        repo.read_quiz(DATE)

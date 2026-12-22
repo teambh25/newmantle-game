@@ -17,7 +17,7 @@ class AdminService:
         self.today = today
         self.outage_repo = outage_repo
 
-    async def read_quizzes(self) -> dict[datetime.date, schemas.Answer]:
+    def read_quizzes(self) -> dict[datetime.date, schemas.Answer]:
         """List the stored quizzes from yesterday onward.
 
         Raises QuizInconsistentError naming the first file that lacks a quiz
@@ -30,7 +30,7 @@ class AdminService:
         for date in sorted(self.quiz_file_repo.list_dates()):
             if date < since:
                 continue
-            quiz = await self.quiz_file_repo.read_quiz(date)
+            quiz = self.quiz_file_repo.read_quiz(date)
             if quiz is None:
                 raise exc.QuizInconsistentError(f"Quiz file {date} has no quiz row")
             answers[date] = schemas.Answer(

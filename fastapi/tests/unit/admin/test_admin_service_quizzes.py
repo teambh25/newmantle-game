@@ -19,7 +19,7 @@ def make_service(mocker, today):
     def _make(contents: dict[datetime.date, QuizRow | None]) -> AdminService:
         quiz_file_repo = mocker.Mock()
         quiz_file_repo.list_dates.return_value = list(contents)
-        quiz_file_repo.read_quiz = mocker.AsyncMock(side_effect=contents.__getitem__)
+        quiz_file_repo.read_quiz.side_effect = contents.__getitem__
         return AdminService(
             outage_repo=mocker.Mock(),
             quiz_file_repo=quiz_file_repo,
@@ -29,12 +29,11 @@ def make_service(mocker, today):
     return _make
 
 
-@pytest.mark.asyncio
-async def test_lists_quizzes_from_yesterday_onward(make_service, today, yesterday):
+def test_lists_quizzes_from_yesterday_onward(make_service, today, yesterday):
     day_before = yesterday - datetime.timedelta(days=1)
     service = make_service({d: _quiz(d) for d in [day_before, yesterday, today]})
 
-    result = await service.read_quizzes()
+    result = service.read_quizzes()
 
     assert result == {
         d: schemas.Answer(word=f"정답{d.day}", tag="랜덤", description="설명")
@@ -42,9 +41,8 @@ async def test_lists_quizzes_from_yesterday_onward(make_service, today, yesterda
     }
 
 
-@pytest.mark.asyncio
-async def test_file_without_quiz_row_raises_with_its_date(make_service, today):
+def test_file_without_quiz_row_raises_with_its_date(make_service, today):
     service = make_service({today: None})
 
     with pytest.raises(exc.QuizInconsistentError, match=today.isoformat()):
-        await service.read_quizzes()
+        service.read_quizzes()

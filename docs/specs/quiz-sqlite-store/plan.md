@@ -32,7 +32,7 @@
 - In
   - 파일 조회 API `GET /admin/quizzes`: 어제 이후 날짜 파일의 quiz 행을 읽어 `{date: {word, tag, description}}`로 돌려준다. 올린 파일 확인에 쓴다 (Dec-22, Dec-23, Dec-37)
   - 퀴즈 디렉터리: `./sqlite/data`는 저장소의 `.gitkeep`으로 git이 만들어 pull한 사용자(SSH 사용자) 소유가 된다. 컨테이너에 `:ro`로 mount, 컨테이너 경로는 코드 상수 `QUIZ_DIR` (Dec-24, Dec-29, Dec-31)
-  - game v2의 guess·hint·give_up이 SQLite를 동기로 직접 읽는다. worker별 연결·정답 캐시 (Dec-9, Dec-13, Dec-14)
+  - game v2의 guess·hint·give_up이 SQLite를 동기로 직접 읽는다. worker별로 날짜 파일 연결을 열어 두고, 정답 행은 캐시하지 않는다 (Dec-9, Dec-13, Dec-14, Dec-33)
   - 2단계 배포와 Redis 퀴즈 코드·key 정리. 옛 `GET /admin/quizzes/answers`, `DELETE /admin/quizzes/{date}` 삭제 포함 (Dec-15, Dec-23)
   - 운영 문서: 서버 준비(디렉터리), crontab 등록, 오늘 퀴즈 핫픽스 절차 (Dec-13, Dec-14, Dec-24)
 - Out
@@ -149,5 +149,5 @@
 - worker 수 2 → 1 검토
 - `maxmemory-policy`를 명시적으로 설정할지 검토
 - 오늘 파일 교체 자동 감지(inode 확인). 핫픽스가 잦아지면 다시 본다 (Dec-13)
-- features를 도메인 기준으로 재구성: `quiz/`, `game/`, `stats/`, `outage/`로 나누고 `admin/`은 라우터만 둔다. stats 전용인 `RedisStatKeys`·`redis_scripts`를 stats로, 플레이 기간 규칙(`PLAYABLE_DAYS`, `is_playable`, `dates_to_close`)을 `utils`에서 game으로 옮긴다. 별도 스펙으로 진행 (Dec-39)
-- 퀴즈 파일 상태 점검용 health check API(스키마·게임 쿼리로 읽히는지). 데이터 조회 API와 분리한다 (Dec-37)
+- features를 도메인 기준으로 재구성: `docs/todo/domain-features.md`로 옮김 (Dec-39)
+- 퀴즈 파일 상태 점검 API: `docs/todo/quiz-file-health-check.md`로 옮김 (Dec-37)

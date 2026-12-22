@@ -12,7 +12,7 @@ from app.lifespan import lifespan
 
 def create_app() -> FastAPI:
     app = FastAPI(
-        lifespan=lifespan,  # setup log and redis pool
+        lifespan=lifespan,  # setup logging and open storage clients
         docs_url=None,  # disable default docs
         redoc_url=None,
         openapi_url="/openapi.json",

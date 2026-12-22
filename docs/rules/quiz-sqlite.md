@@ -59,6 +59,7 @@ PRAGMA user_version = 1;
 - 이미 열린 연결은 교체 전의 파일을 계속 읽는다. 오늘 파일을 교체했다면 사람이 서버에서 `docker compose restart fastapi`를 실행한다. Airflow는 재시작하지 않고 로그로 알리기만 한다 (Dec-30)
   - rename은 경로가 가리키는 inode만 바꾼다. 열린 연결(mmap 포함)이 옛 inode를 붙잡고 있어서, 이름은 사라졌지만 내용은 그대로 남는다(`lsof`에서 `(deleted)`). 오류 없이 옛 정답을 계속 쓴다
   - worker마다 열린 시점이 달라서, 재시작 전에는 worker끼리 옛 정답과 새 정답이 섞일 수 있다
+  - 깨진 파일을 한 번 연 worker도 그 연결을 계속 쓴다. 고친 파일로 교체한 뒤에도 그 날짜 요청이 500이면 재시작을 빠뜨린 것이다
   - admin API로 연결만 다시 여는 방법은 쓰지 않는다. `--workers 2`에서 요청은 worker 하나에만 가서 다른 worker는 그대로 남는다
   - 옛 파일의 디스크 공간은 연결이 닫혀야 반환된다
 - 퀴즈 디렉터리(`<repo>/sqlite/data`)는 저장소의 `.gitkeep`으로 git이 만든다. 저장소를 SSH 사용자로 clone·pull하므로 그 사용자 소유가 되고, fastapi 컨테이너에는 `:ro`로 mount된다
@@ -71,7 +72,7 @@ conn = sqlite3.connect(f"file:{path}?mode=ro&immutable=1", uri=True)
 conn.execute("PRAGMA mmap_size = 67108864")  # 64MB
 ```
 
-`app/cores/sqlite.py`의 `open_readonly`가 이 설정으로 연다. 파일을 열 때는 이 함수를 쓴다.
+`app/cores/sqlite.py`의 `connect_readonly`가 이 설정으로 연다. 파일을 열 때는 이 함수를 쓴다. game은 worker마다 열어 둔 연결(`QuizConnections`)로, admin은 요청마다 열고 닫는 `open_readonly`로 쓴다.
 
 - `mode=ro`: 읽기 전용으로 연다
 - `immutable=1`: 파일이 바뀌지 않는다고 가정한다. 잠금, journal 확인, 변경 감지를 모두 건너뛴다

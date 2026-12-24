@@ -2,8 +2,6 @@
 
 퀴즈 데이터는 날짜마다 SQLite 파일(`YYYY-MM-DD.db`) 하나에 들어 있다. Airflow가 파일을 만들어 SFTP로 서버의 퀴즈 디렉터리에 올리고, 서버는 읽기만 한다. 파일을 만들 때, 올릴 때, 읽을 때의 설정을 정리한다.
 
-> 2단계 배포 전까지 game은 아직 Redis의 퀴즈를 읽는다. 업로드 규칙과 `GET /admin/quizzes`는 1단계부터, game 읽기 규칙은 2단계부터 적용된다.
-
 ## 전제
 - 퀴즈 파일은 한 번 만들면 내용이 바뀌지 않는다. 고칠 때는 파일을 통째로 새로 만들어 교체한다
 - 서버는 퀴즈 파일에 쓰지 않는다. 쓰기는 Airflow가 빌드할 때 한 번만 한다
@@ -56,6 +54,7 @@ PRAGMA user_version = 1;
   - SFTP 기본 `rename`은 대상 파일이 있으면 실패한다. 같은 날짜를 다시 올릴 수 있게 OpenSSH 확장(`posix-rename@openssh.com`)을 쓴다
 - 실패하면 임시 파일만 지우고 기존 파일은 그대로 둔다
 - 올린 뒤 `GET /admin/quizzes`를 불러, 응답의 정답이 만든 정답과 같은지 비교한다. 이 API는 game과 같은 쿼리로 quiz 행만 읽는다. scores 테이블은 읽지 않으므로 scores 스키마는 올리기 전 검사가 책임진다
+- 업로드는 앱을 거치지 않으므로 앱 로그(`app.log`)에는 등록 기록이 없다. 업로드 성공·실패와 비교 결과는 Airflow task 로그가 기준이다. 서버에는 uvicorn access log에 `GET /admin/quizzes` 한 줄만 남는다 (Dec-41)
 - 이미 열린 연결은 교체 전의 파일을 계속 읽는다. 오늘 파일을 교체했다면 사람이 서버에서 `docker compose restart fastapi`를 실행한다. Airflow는 재시작하지 않고 로그로 알리기만 한다 (Dec-30)
   - rename은 경로가 가리키는 inode만 바꾼다. 열린 연결(mmap 포함)이 옛 inode를 붙잡고 있어서, 이름은 사라졌지만 내용은 그대로 남는다(`lsof`에서 `(deleted)`). 오류 없이 옛 정답을 계속 쓴다
   - worker마다 열린 시점이 달라서, 재시작 전에는 worker끼리 옛 정답과 새 정답이 섞일 수 있다

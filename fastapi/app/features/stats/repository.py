@@ -296,8 +296,7 @@ class StatRepository:
 
         For each date in the recent window:
         - If guest key absent: skip.
-        - If user key already exists: delete guest key to prevent future conflicts,
-          unless the guest solved it and the user record is still in progress.
+        - If user key already exists: keep it and delete the guest key.
         - Otherwise: rename guest key to user key.
 
         The daily counts are left alone: they hold no ids, and the game was

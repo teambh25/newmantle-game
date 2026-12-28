@@ -220,9 +220,12 @@ Content-Type: application/json
 
 ## 4. GET `/v2/stats/streak` - 현재 연속 정답 일수
 
-회원의 현재 연속 정답 일수(streak) 하나만 반환합니다. 결과 페이지처럼 streak만 필요한 곳에서 씁니다. JWT 필수. (게스트는 사용 불가)
+현재 연속 정답 일수(streak) 하나만 반환합니다. 결과 페이지처럼 streak만 필요한 곳에서 씁니다. `Authorization`과 `X-Guest-Id` 중 하나를 보냅니다.
 
-값은 [`GET /v2/stats`](#1-get-v2stats---통계-overview-캘린더--요약)의 `summary.current_streak`과 항상 같습니다. 대부분의 요청을 DB 없이 처리하므로 Overview보다 가볍습니다.
+- **게스트**: 남아 있는 최근 7일(오늘 포함) 기록 안에서만 세므로 최대 `7`입니다. 그보다 오래 이어졌어도 `7`입니다
+- **회원**: 전체 기간을 셉니다
+
+회원의 값은 [`GET /v2/stats`](#1-get-v2stats---통계-overview-캘린더--요약)의 `summary.current_streak`과 항상 같습니다. 대부분의 요청을 DB 없이 처리하므로 Overview보다 가볍습니다.
 
 ### 요청
 
@@ -231,6 +234,11 @@ Content-Type: application/json
 ```
 GET /v2/stats/streak
 Authorization: Bearer <token>
+```
+
+```
+GET /v2/stats/streak
+X-Guest-Id: <uuid>
 ```
 
 ### 응답 `200 OK`
@@ -263,7 +271,83 @@ Authorization: Bearer <token>
 
 | 상태 코드 | 발생 조건                                    | 응답 예시                                |
 |----------|---------------------------------------------|------------------------------------------|
-| `401`    | `Authorization` 헤더가 없거나 토큰이 유효하지 않을 때 | `{"detail": "Authentication failed"}`    |
+| `401`    | `Authorization`과 `X-Guest-Id`가 둘 다 없거나 둘 다 있을 때, 토큰이나 게스트 ID가 유효하지 않을 때 | `{"detail": "Authentication failed"}`    |
 | `500`    | 서버 내부 저장소(Redis·DB) 오류              | `{"detail": "Server error"}`             |
 
 > **참고**: `500`일 때는 streak을 숨기면 됩니다. 일부 기록만으로 센 값을 내려주지 않으므로, 응답이 `200`이면 값은 항상 정확합니다.
+
+---
+
+## 5. GET `/v2/stats/daily/{date}` - 결과창 통계
+
+본인이 끝낸 게임을 그날 끝낸 사람 전체(회원·게스트)와 비교한 값입니다. `Authorization`과 `X-Guest-Id` 중 하나를 보냅니다.
+
+`date`는 퀴즈 날짜입니다. 자정을 넘겨 끝낸 기록도 그 퀴즈 날짜에 들어갑니다. 다른 사람이 끝낼 때마다 값이 바뀝니다(`solve_order`는 고정).
+
+### 요청
+
+```
+GET /v2/stats/daily/2026-03-16
+Authorization: Bearer <token>
+```
+
+### 응답 `200 OK`
+
+```json
+{
+  "solve_order": 57,
+  "top_percent": 38,
+  "success_rate": 64,
+  "distribution": {
+    "bars": [
+      { "from": 1, "to": 10, "percent": 6 },
+      { "from": 11, "to": 25, "percent": 16 },
+      { "from": 26, "to": 50, "percent": 25 },
+      { "from": 51, "to": 100, "percent": 27 },
+      { "from": 101, "to": 150, "percent": 13 },
+      { "from": 151, "to": 200, "percent": 7 },
+      { "from": 201, "to": 300, "percent": 5 },
+      { "from": 301, "to": null, "percent": 1 }
+    ],
+    "my_bar_index": 2
+  }
+}
+```
+
+### 응답 스키마
+
+**`DailyResultResp`**
+
+| 필드 | 타입 | 설명 | `null`인 경우 |
+|------|------|------|--------------|
+| `solve_order` | `int \| null` | 그날 몇 번째로 맞혔는지. 맞힌 순간에 정해지고 바뀌지 않음 | 100번째 이후, 포기, 집계를 시작하기 전에 맞힌 기록 |
+| `top_percent` | `int \| null` | 시도 횟수가 적은 순서로 상위 몇 %인지. 같은 횟수는 같은 등수, 정수로 올림(최소 1) | 맞힌 사람이 100명 미만, 포기 |
+| `success_rate` | `int \| null` | 정답 ÷ (정답 + 포기), 정수 % | 끝낸 사람이 100명 미만 |
+| `distribution` | `GuessDistribution \| null` | 맞힌 사람들의 시도 횟수 분포 | 포기 |
+
+**`GuessDistribution`**
+
+| 필드 | 타입 | 설명 |
+|------|------|------|
+| `bars` | `DistributionBar[]` | 항상 위 예시와 같은 8개 구간. 빈 구간도 `percent: 0`으로 포함 |
+| `my_bar_index` | `int` | 본인이 속한 막대의 위치(0부터) |
+
+**`DistributionBar`**
+
+| 필드 | 타입 | 설명 |
+|------|------|------|
+| `from`, `to` | `int`, `int \| null` | 시도 횟수 구간(양 끝 포함). 마지막 구간은 `to`가 `null` |
+| `percent` | `int` | 맞힌 사람 중 이 구간의 비율. 한 명이라도 있으면 최소 1. 반올림 때문에 합이 100이 아닐 수 있음 |
+
+> **참고**: 응답에는 인원수가 없습니다. 시도 횟수는 서버 기록 기준입니다.
+
+### 에러
+
+| 상태 코드 | 발생 조건 | 응답 예시 |
+|----------|----------|----------|
+| `401` | `Authorization`과 `X-Guest-Id`가 둘 다 없거나 둘 다 있을 때, 토큰이나 게스트 ID가 유효하지 않을 때 | `{"detail": "Authentication failed"}` |
+| `404` | 그날 기록이 없거나 아직 끝내지 않았을 때, 집계 보관 기간(퀴즈를 풀 수 있는 이틀)이 지났을 때 | `{"detail": "StatNotFound: No finished game for 2026-03-16"}` |
+| `422` | `date` 형식이 잘못되었을 때 | FastAPI 기본 validation error 형식 |
+| `500` | 서버 내부 저장소(Redis) 오류 | `{"detail": "Server error"}` |
+
+> **참고**: 로그인 직후에는 [`POST /v2/stats/link`](#3-post-v2statslink---게스트-스탯-연동)가 끝난 뒤에 호출합니다. 그 전에는 회원 기록이 없어 `404`가 될 수 있습니다. 같은 날 회원으로 풀던 중 게스트로 맞히고 로그인하면, 회원 기록(풀고 있는 상태)이 유지되므로 연동 뒤에도 `404`입니다.

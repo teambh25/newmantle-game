@@ -2,7 +2,7 @@
 
 from sqlalchemy import text
 
-from app.features.common.redis_keys import RedisStatKeys
+from app.features.common.redis_keys import RedisDailyCountKeys, RedisStatKeys
 
 
 async def cleanup_user_stat_keys(redis_client, user_ids, dates):
@@ -19,6 +19,12 @@ async def cleanup_guest_stat_keys(redis_client, guest_ids, dates):
         for d in dates:
             key = RedisStatKeys.from_guest_and_date(g, d).key
             await redis_client.delete(key)
+
+
+async def cleanup_daily_counts(redis_client, dates):
+    """Delete the per-date counts of finished games."""
+    for d in dates:
+        await redis_client.delete(RedisDailyCountKeys.from_date(d).key)
 
 
 async def seed_auth_users(db_session, user_ids):

@@ -12,11 +12,14 @@ from app.features.stats.calculator import (
     calc_result_summary,
     to_calendar_status,
 )
+from app.features.stats.daily_result import build_daily_result
 from app.features.stats.dto import FlushResult, QuizResultEntry, ResultMap
 from app.features.stats.repository import StatRepository
+from app.models import UserQuizStatus
 from app.schemas.stats import (
     CalendarEntry,
     CalendarStatus,
+    DailyResultResp,
     StatSummary,
     UserType,
 )
@@ -88,21 +91,24 @@ class StatService:
 
         return calendar, summary
 
-    async def get_current_streak(self, user_id: str) -> int:
+    async def get_current_streak(self, identity: UserIdentity) -> int:
         # Most streaks break within the recent records, which are cheap to read.
         # If the chain broke on a day before them, that day's record was never
         # read, so the break is not real and the full history decides. A failure
         # there propagates: a count from recent records alone would understate
         # a long streak and look correct.
+        # Guests have no older records, so their streak ends with the recent ones.
         end_date = self.today
-        recent = await self.stat_repo.fetch_recent_results(user_id, end_date)
+        recent = await self.stat_repo.fetch_recent_results(
+            identity.id, identity.is_guest, end_date
+        )
         outage_dates = set(await self.outage_repo.fetch_all())
 
         streak = calc_current_streak(recent.results, outage_dates, end_date)
-        if streak.broken_on >= recent.start_date:
+        if identity.is_guest or streak.broken_on >= recent.start_date:
             return streak.count
 
-        result_map = await self.stat_repo.fetch_full_results(user_id, recent)
+        result_map = await self.stat_repo.fetch_full_results(identity.id, recent)
         return calc_current_streak(result_map, outage_dates, end_date).count
 
     async def get_daily(
@@ -114,6 +120,24 @@ class StatService:
         if stat is None:
             raise exc.StatNotFound(f"No stat found for {quiz_date}")
         return stat
+
+    async def get_daily_result(
+        self, identity: UserIdentity, quiz_date: datetime.date
+    ) -> DailyResultResp:
+        """Compare the player's finished game with everyone who finished that date.
+
+        Raises StatNotFound until the player finishes, so the success rate does
+        not hint at the difficulty beforehand, and once the counts expire.
+        """
+        stat = await self.stat_repo.fetch_stat(
+            identity.id, identity.is_guest, quiz_date
+        )
+        if stat is None or stat.status == UserQuizStatus.FAIL.value:
+            raise exc.StatNotFound(f"No finished game for {quiz_date}")
+        counts = await self.stat_repo.fetch_daily_counts(quiz_date)
+        if counts is None:
+            raise exc.StatNotFound(f"No daily result for {quiz_date}")
+        return build_daily_result(stat, counts)
 
     async def link_guest_stats(self, user_id: str, guest_id: uuid.UUID) -> None:
         await self.stat_repo.link_guest_stats(user_id, str(guest_id), self.today)

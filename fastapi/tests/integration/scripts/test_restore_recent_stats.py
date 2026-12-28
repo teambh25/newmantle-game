@@ -13,6 +13,7 @@ import pytest
 import pytest_asyncio
 from sqlalchemy.dialects.postgresql import insert
 
+from app.cores.auth import UserIdentity
 from app.features.common.redis_keys import RedisOutageKeys, RedisStatKeys
 from app.features.common.repository import OutageDateRepository
 from app.features.stats.repository import StatRepository
@@ -138,10 +139,11 @@ class TestStreakAfterRestore:
             OutageDateRepository(session=db_session, redis_client=redis_client),
             TODAY,
         )
-        assert await service.get_current_streak(USER_A) == 0  # broken before restore
+        identity = UserIdentity(id=USER_A, is_guest=False)
+        assert await service.get_current_streak(identity) == 0  # broken before restore
 
         await restore_recent_stats(db_session, redis_client, TODAY)
 
-        assert await service.get_current_streak(USER_A) == 9
+        assert await service.get_current_streak(identity) == 9
         _, summary = await service.get_overview(USER_A, days_ago(30))
         assert summary.current_streak == 9

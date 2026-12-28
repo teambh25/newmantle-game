@@ -4,11 +4,12 @@ import pytest
 
 import app.exceptions as exc
 from app.cores.auth import UserIdentity
-from app.features.stats.dto import RecentResults
+from app.features.stats.dto import DailyCounts, RecentResults
 from app.features.stats.service import StatService
 from tests.unit.stats.conftest import make_entry
 
 USER = UserIdentity(id="user-123", is_guest=False)
+GUEST = UserIdentity(id="guest-123", is_guest=True)
 DATE = datetime.date(2025, 6, 15)
 
 
@@ -90,7 +91,7 @@ class TestGetCurrentStreak:
             "db down"
         )
 
-        assert await stat_service.get_current_streak("user-1") == expected
+        assert await stat_service.get_current_streak(USER) == expected
 
     async def test_break_before_start_date_uses_full_history(self, stat_service):
         # The break day (one day before the start date) was never read, so the
@@ -103,7 +104,7 @@ class TestGetCurrentStreak:
             **recent,
         }
 
-        assert await stat_service.get_current_streak("user-1") == 9
+        assert await stat_service.get_current_streak(USER) == 9
 
     async def test_db_failure_in_fallback_raises(self, stat_service):
         # A Redis-only count would understate a long streak, so fail instead
@@ -113,7 +114,47 @@ class TestGetCurrentStreak:
         )
 
         with pytest.raises(ConnectionError):
-            await stat_service.get_current_streak("user-1")
+            await stat_service.get_current_streak(USER)
+
+    async def test_guest_streak_stops_at_the_recent_records(self, stat_service):
+        # Guests have no records in the DB, so there is nothing older to read
+        self.stub_recent(stat_service, successes(0, self.START))
+        stat_service.stat_repo.fetch_full_results.side_effect = ConnectionError(
+            "db down"
+        )
+
+        assert await stat_service.get_current_streak(GUEST) == self.START + 1
+
+
+@pytest.mark.asyncio
+class TestGetDailyResult:
+    COUNTS = DailyCounts(guess_counts={5: 1}, solved=1, giveups=0)
+
+    @pytest.mark.parametrize(
+        "entry", [None, make_entry("FAIL", 3)], ids=["not-played", "in-progress"]
+    )
+    async def test_hidden_until_the_game_is_finished(self, stat_service, entry):
+        stat_service.stat_repo.fetch_stat.return_value = entry
+        stat_service.stat_repo.fetch_daily_counts.return_value = self.COUNTS
+
+        with pytest.raises(exc.StatNotFound):
+            await stat_service.get_daily_result(USER, DATE)
+
+    async def test_expired_counts_are_not_found(self, stat_service):
+        # Personal records outlive the daily counts
+        stat_service.stat_repo.fetch_stat.return_value = make_entry("SUCCESS", 5)
+        stat_service.stat_repo.fetch_daily_counts.return_value = None
+
+        with pytest.raises(exc.StatNotFound):
+            await stat_service.get_daily_result(USER, DATE)
+
+    async def test_finished_game_gets_a_result(self, stat_service):
+        stat_service.stat_repo.fetch_stat.return_value = make_entry("SUCCESS", 5)
+        stat_service.stat_repo.fetch_daily_counts.return_value = self.COUNTS
+
+        result = await stat_service.get_daily_result(USER, DATE)
+
+        assert result.distribution.my_bar_index == 0
 
 
 @pytest.mark.asyncio

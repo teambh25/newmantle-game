@@ -2,7 +2,7 @@ import datetime
 import uuid
 from enum import StrEnum
 
-from pydantic import BaseModel
+from pydantic import BaseModel, Field
 
 
 class CalendarStatus(StrEnum):
@@ -46,6 +46,25 @@ class StatDailyResp(BaseModel):
     status: str
     guess_count: int
     hint_count: int
+
+
+class DistributionBar(BaseModel):
+    from_: int = Field(serialization_alias="from")  # "from" is a Python keyword
+    to: int | None  # None: no upper bound
+    percent: int  # share of the people who solved it (0-100)
+
+
+class GuessDistribution(BaseModel):
+    bars: list[DistributionBar]
+    my_bar_index: int
+
+
+class DailyResultResp(BaseModel):
+    # Never add the number of players here: it would reveal the service's size.
+    solve_order: int | None
+    top_percent: int | None
+    success_rate: int | None  # percent (0-100)
+    distribution: GuessDistribution | None
 
 
 class StatLinkReq(BaseModel):

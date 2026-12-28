@@ -118,14 +118,14 @@ class TestFetchRecentResults:
         for d in AROUND_WINDOW:
             await write_redis(redis_client, d, "SUCCESS")
 
-        recent = await redis_repo.fetch_recent_results(TEST_USER_A, TEST_DATE)
+        recent = await redis_repo.fetch_recent_results(TEST_USER_A, False, TEST_DATE)
 
         assert set(recent.results) == set(WINDOW)
         assert recent.start_date == WINDOW_START
 
     @pytest.mark.asyncio
     async def test_no_records(self, redis_repo):
-        recent = await redis_repo.fetch_recent_results(TEST_USER_A, TEST_DATE)
+        recent = await redis_repo.fetch_recent_results(TEST_USER_A, False, TEST_DATE)
 
         assert recent.results == {}
         assert recent.start_date == WINDOW_START
@@ -146,7 +146,7 @@ class TestFetchFullResults:
         await write_redis(redis_client, TEST_DATE, "SUCCESS")
         await write_db(db_session, BEFORE_WINDOW, "GIVEUP")
 
-        recent = await repo.fetch_recent_results(TEST_USER_A, TEST_DATE)
+        recent = await repo.fetch_recent_results(TEST_USER_A, False, TEST_DATE)
         full = await repo.fetch_full_results(TEST_USER_A, recent)
 
         assert {d: e.status for d, e in full.items()} == {

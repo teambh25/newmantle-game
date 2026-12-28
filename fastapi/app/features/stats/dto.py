@@ -7,6 +7,18 @@ class QuizResultEntry:
     status: str
     guess_count: int
     hint_count: int
+    # Place in the order of solving that date's quiz. Only on records read one
+    # date at a time; None if not solved or solved before orders were recorded.
+    solve_order: int | None = None
+
+
+@dataclasses.dataclass(frozen=True)
+class DailyCounts:
+    """Finished games of one quiz date, guests and members together."""
+
+    guess_counts: dict[int, int]  # {guesses it took: people who solved it}
+    solved: int
+    giveups: int
 
 
 @dataclasses.dataclass(frozen=True)

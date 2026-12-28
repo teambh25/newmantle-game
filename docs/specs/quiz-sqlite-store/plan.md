@@ -66,19 +66,19 @@
   - prod에서 Airflow가 Redis에 등록된 날짜(오늘~+2일)의 `.db`를 SFTP로 올렸고, `GET /admin/quizzes`가 그 날짜를 모두 돌려주며 정답이 옛 `GET /admin/quizzes/answers`와 같다. 처음에는 오늘~+7일 8개로 잡았지만 Redis에 있는 날짜만 겹치므로 그만큼만 올렸다. 그 뒤 날짜는 정기 실행이 Redis와 `.db`를 함께 올린다
 
 ### Phase 2. game을 SQLite로 전환 (2단계 배포)
-- 진행: [~] 진행 중
+- 진행: [x] 완료 (2026-12-23). 업로드 시간대 5xx 로그는 따로 보지 않았다. 업로드가 앱과 Redis를 거치지 않고, Airflow 적재 시간이 3~6분에서 약 30초로 줄어 막힘이 없어진 것으로 본다
   - [x] (2026-12-21) 코드와 테스트. 날짜별 연결은 `QuizConnections`가 갖고, lifespan에서 만들어 `app.state`에 두고 종료 때 닫는다. 날짜를 새로 열 때 플레이 기간(`PLAYABLE_DAYS`) 밖의 연결을 닫는다. `GameRepo`는 요청마다 만들고 쿼리만 한다. 정답 행은 캐시하지 않는다. service는 동기 `def`다. 파일이 없으면 기억하지 않고 `QuizNotFound`(500)를 낸다 (Dec-33). 전체 테스트 통과
   - [x] (2026-12-21) v1 라우터(410 응답)를 통째로 지웠다. CLAUDE.md의 v1 수정 금지 규칙도 지웠다 (Dec-32)
   - [x] (2026-12-22) `GET /admin/quizzes`가 rank 1 행을 읽지 않고 quiz 행만 읽는다 (Dec-37)
   - [x] (2026-12-22) cores에는 SQLite 열기만 두고 퀴즈 파일 지식은 `features/common/quiz_db.py`에 모은다. lifespan을 `app/lifespan.py`로 옮기고 CLAUDE.md에 디렉터리 경계 기준을 적는다 (Dec-39)
-  - [ ] Phase 1 완료 확인 뒤 배포. nginx 설정이 바뀌므로 nginx도 다시 읽게 한다
+  - [x] (2026-12-23) Phase 1 완료 확인 뒤 배포. nginx 설정이 바뀌므로 nginx도 다시 읽게 한다. PR #13 머지 뒤 자동 배포가 `nginx/newmantle.conf` 때문에 pull 전에 멈춰, 서버에서 직접 `git pull --ff-only`(`e82d22a` → `8d93d67`), `docker compose restart fastapi`, `nginx -t`, `nginx -s reload`로 배포했다. 공개 주소 200과 앱 동작을 확인했다
   - [x] (2026-12-21) 배포 전, 로컬에서 같은 입력으로 옛 `QuizBuilder` 결과와 Airflow `.db`가 모든 단어의 score·rank와 정답에서 같은지 비교한다 (Dec-36)
     - 방법: 로컬 Postgres로 12-21 퀴즈 JSON을 만들고, 옛 서버(`9de7031`, `PUT /admin/quizzes`로 Redis 등록)와 새 서버(같은 JSON으로 만든 `.db`)에 같은 요청을 보내 응답을 비교했다
     - 결과: 4,047건(guess 3,044: 1~999위 전부, 순위 밖 2,042, 정답 1, 없는 단어 2 / hint -1·0~1000 / give_up)에서 값 불일치 0. 994~1001위 동점 그룹도 양쪽 모두 999위까지만 순위를 줬다
     - 차이: hint 1000은 둘 다 422이고 에러 본문 문구만 다르다. 프론트는 상태 코드만 읽는다
     - 한계: 날짜는 12-21 하나다(옛 업로드가 과거 날짜를 받지 않음). guess는 38만 단어 중 표본이다
-  - [ ] 배포 시점에 그날과 전날의 `.db`가 모두 있어야 한다. game은 오늘·어제를 받는다
-  - [ ] 배포와 함께 Airflow에서 Redis 갈래(`PUT /admin/quizzes`)와 옛 `GET /admin/quizzes/answers` 호출을 지운다. 남겨 두면 다음 정기 실행(수·금·일 17:00)이 404로 실패한다
+  - [x] (2026-12-23) 배포 시점에 그날과 전날의 `.db`가 모두 있어야 한다. game은 오늘·어제를 받는다. 12-22·12-23 파일이 있는 상태로 배포했다
+  - [x] (2026-12-23) 배포와 함께 Airflow에서 Redis 갈래(`PUT /admin/quizzes`)와 옛 `GET /admin/quizzes/answers` 호출을 지운다. 남겨 두면 다음 정기 실행(수·금·일 17:00)이 404로 실패한다. Redis 갈래만 지웠다(`GET /admin/quizzes/answers` 호출은 원래 없었다). 12-23 17:00 정기 실행이 SQLite 업로드에 성공했고 `GET /admin/quizzes`로 새 날짜를 확인했다
 - 목표: game이 파일을 읽고, Redis 퀴즈 쓰기와 조회 코드가 사라진다. 서버는 max_rank 설정을 갖지 않는다 (Dec-9, Dec-10, Dec-15, Dec-23, Dec-26)
 - 할 일
   - `common/quiz_db.py`의 `QuizConnections`: worker별 `{date: conn}`. 그 날짜의 첫 요청에서 `mode=ro&immutable=1`, mmap 64MB로 열고, 새 날짜를 열 때 오늘·어제가 아닌 연결을 닫는다. 무효화 로직은 두지 않는다. `game/repository.py`는 요청마다 만들어 쿼리만 한다 (Dec-33)
@@ -94,7 +94,7 @@
 - 진행: [ ] 대기
 - 목표: 남은 Redis 퀴즈 key와 수동 작업을 정리한다
 - 할 일
-  - 기존 Redis 퀴즈 key가 TTL로 사라진 뒤(2단계 후 최대 약 9일) `DEL quiz:index`
+  - [x] (2026-12-25) 기존 Redis 퀴즈 key가 TTL로 사라진 뒤(옛 코드의 만료 시각은 퀴즈 날짜 + 2일 00:05 KST라 12-25 00:05) `DEL quiz:index`. TTL이 없는 `quiz:index`만 남아 지웠다. `used_memory` 2.77MiB, `used_memory_rss` 4.94MiB(전환 전 173.5MiB)
   - SSH 사용자의 crontab에 `0 4 * * * find <repo>/sqlite/data -type f ! -name .gitkeep -mtime +30 -delete` 등록, runbook에 기록 (Dec-14, Dec-24, Dec-31)
   - runbook: 서버를 새로 만들 때 저장소를 SSH 사용자로 clone한다(`sqlite/data/`가 그 사용자 소유로 생긴다). 오늘 퀴즈 핫픽스는 Airflow `upsert_answer`(또는 `quiz_register_producer`)를 오늘 날짜로 돌려 올린 뒤 사람이 `docker compose restart fastapi` (Dec-13, Dec-29, Dec-30)
 - 완료 기준
@@ -124,6 +124,9 @@
   - SFTP 업로드 중 guess p99가 평소와 같다(업로드가 앱을 거치지 않으므로 디스크 쓰기 영향만 본다)
   - 시스템 스왑 사용량과 worker RSS가 등록 전후로 커지지 않는다
   - 실제 어휘로 만든 `.db` 크기
+  - 2026-12-23 17:00 정기 실행: Airflow 적재(빌드·업로드) 약 30초. Redis 등록 때는 3~6분 걸렸다
+  - 2026-12-23 배포 직후 Redis: `used_memory` 53.74MiB, `used_memory_rss` 32.94MiB, `maxmemory` 256MiB. 새 퀴즈 등록이 멈춰 남은 건 12-22·12-23 퀴즈 key 2일 치(약 52.8MiB)뿐이다. rss가 used보다 작은 것은 손대지 않는 퀴즈 key 일부가 스왑에 나가 있기 때문으로 본다
+  - 같은 날 `quiz:*` key 7개, TTL은 약 21시간(12-22 key)과 약 45시간(12-23 key)으로 그 날짜가 어제에서도 빠지는 자정 무렵 사라진다. `free -h` 스왑 163MiB 사용(전환 전 590MiB), available 377MiB
 - 환경 확인
   - 서버 이미지 SQLite 버전에서 CHECK 제약의 한글 GLOB 범위가 같게 동작한다(로컬 3.37.2)
   - 서버 sshd가 `posix-rename@openssh.com` 확장을 지원한다(OpenSSH면 지원)

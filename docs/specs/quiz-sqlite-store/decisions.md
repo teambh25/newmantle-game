@@ -517,3 +517,15 @@
 근거: 이 경로에는 `await`할 비동기 I/O가 없고 모두 블로킹 동기 I/O다. A는 디렉터리 목록 읽기가 이벤트 루프에서 그대로 돌았고, 파일마다 스레드를 넘기는 코드가 repo에 들어갔다. B는 스레드 풀을 FastAPI 동기 dependency와 하나로 모으지만 나머지 문제는 A와 같다. C는 요청 전체가 FastAPI의 스레드 풀(anyio) 스레드 하나에서 돌아 이벤트 루프를 막지 않고, 코드가 동기임을 그대로 드러낸다. game 조회(Dec-9)는 열어 둔 연결로 수 μs에 끝나 이벤트 루프에서 직접 부르지만, admin은 요청마다 파일을 여닫아 스레드로 넘기는 비용을 낼 만하다. 2026-12-23 사용자가 C를 제안했다
 영향: `admin/routers.py`, `admin/service.py`의 `read_quizzes`, `admin/quiz_file_repo.py`의 `read_quiz`. Dec-9, Dec-37
 상태: active
+
+### Dec-41. 업로드 확인 API에 성공 로그를 남기지 않는다
+영향도: local · 출처: ai-suggested
+
+문제: Redis 등록 때 `PUT /admin/quizzes`가 남기던 등록 성공 로그를 SFTP 업로드로 바뀐 뒤에도 서버에 남길 것인가
+옵션
+  (A) `GET /admin/quizzes` 성공 시 서버가 가진 날짜 목록을 `logger.success`로 남긴다 (outage 엔드포인트와 같은 방식)
+  (B) 남기지 않는다. 업로드 기록은 Airflow task 로그로 본다
+선택: B
+근거: 업로드는 SFTP로 파일만 쓰고 앱을 거치지 않아, 앱이 남길 등록 이벤트가 없다. Airflow의 `upload_quiz_db`가 업로드 결과와 `GET /admin/quizzes` 비교 결과를 이미 남긴다. A는 같은 정보를 서버에 한 번 더 남길 뿐이다. 서버에는 uvicorn access log의 `GET /admin/quizzes` 한 줄이 남아 확인 시각은 알 수 있다. 2026-12-23 Claude가 B를 권했고 사용자가 동의했다
+영향: `admin/routers.py`의 `read_quizzes`(변경 없음), `docs/rules/quiz-sqlite.md` 업로드 절
+상태: active

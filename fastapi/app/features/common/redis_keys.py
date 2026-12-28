@@ -2,6 +2,8 @@ import datetime
 from dataclasses import dataclass
 from typing import ClassVar
 
+from app.utils import PLAYABLE_DAYS
+
 
 class RedisOutageKeys:
     # Whole outage date list as one JSON string. Outage dates are edited
@@ -31,3 +33,27 @@ class RedisStatKeys:
     @classmethod
     def from_guest_and_date(cls, guest_id: str, date: datetime.date):
         return cls(key=f"guest:{guest_id}:quiz:{date}:stat")
+
+
+@dataclass(frozen=True)
+class RedisDailyCountKeys:
+    """Counts of one quiz date's finished games, guests and members together.
+
+    A hash with one field per guess count (field "87" = how many people solved
+    it in 87 guesses), plus the totals below. It holds no player ids.
+    """
+
+    # People who solved it so far; its value right after a solve is that
+    # player's place in the order of solving.
+    SOLVED_FIELD: ClassVar[str] = "solved"
+    GIVEUP_FIELD: ClassVar[str] = "giveup"
+
+    key: str
+    # Set once, on the first finished game, so the counts last for the days the
+    # quiz can be played. The extra hour lets someone who finishes just before
+    # the quiz closes still see the result.
+    ttl: int = 60 * 60 * 24 * PLAYABLE_DAYS + 60 * 60
+
+    @classmethod
+    def from_date(cls, date: datetime.date):
+        return cls(key=f"daily-counts:{date}")

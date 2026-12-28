@@ -7,6 +7,7 @@ Redis에 무엇이 들어 있고, 서버와 클라이언트가 어떻게 설정�
 |---|---|---|
 | `user:{id}:quiz:{date}:stat` | 로그인 사용자의 날짜별 기록 | 첫 추측·힌트 시점부터 7일 + 1시간. 정답·포기 시점에 다시 7일 + 1시간 |
 | `guest:{id}:quiz:{date}:stat` | 게스트의 날짜별 기록 | 로그인 사용자 기록과 같다 |
+| `daily-counts:{date}` | 그 퀴즈를 끝낸 사람 수(회원·게스트 합계) hash. 시도 횟수별 정답 인원(`87` → 2명), `solved`(전체 정답자, 맞힌 순번을 매기는 값), `giveup`(포기). 사용자 ID는 없다 | 그날 첫 사람이 끝낸 시점부터 2일 + 1시간. 다시 늘리지 않는다 |
 | `outage:dates` | Supabase `outage_dates`의 캐시(JSON 문자열 하나) | 6시간 |
 | `quiz:{date}:scores`, `:ranking`, `:answers` | 옛 퀴즈 데이터. 2단계 배포부터 쓰지도 읽지도 않는다(퀴즈는 SQLite 파일, `quiz-sqlite.md`) | 퀴즈 날짜 + 2일. 남은 key는 TTL로 사라진다 |
 | `quiz:index` | 옛 answers 키 목록(set). 2단계 배포부터 쓰지 않는다 | TTL 없음. 퀴즈 key가 사라진 뒤 수동으로 `DEL`한다 |

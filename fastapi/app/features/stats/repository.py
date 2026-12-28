@@ -6,7 +6,7 @@ from sqlalchemy.dialects.postgresql import insert
 from sqlalchemy.ext.asyncio import AsyncSession
 
 import app.exceptions as exc
-from app.features.common.redis_keys import RedisStatKeys
+from app.features.common.redis_keys import RedisDailyCountKeys, RedisStatKeys
 from app.features.common.redis_scripts import (
     LINK_GUEST_STAT_SCRIPT,
     RECORD_GIVEUP_SCRIPT,
@@ -14,6 +14,7 @@ from app.features.common.redis_scripts import (
     RECORD_HINT_SCRIPT,
 )
 from app.features.stats.dto import (
+    DailyCounts,
     FlushResult,
     QuizResultEntry,
     RecentResults,
@@ -51,8 +52,11 @@ class StatRepository:
     ) -> None:
         try:
             keys = self._resolve_keys(subject_id, is_guest, quiz_date)
+            counts = RedisDailyCountKeys.from_date(quiz_date)
             result = "SUCCESS" if is_correct else "WRONG"
-            await self._guess_script(keys=[keys.key], args=[result, keys.ttl])
+            await self._guess_script(
+                keys=[keys.key, counts.key], args=[result, keys.ttl, counts.ttl]
+            )
         except redis.RedisError as e:
             raise exc.StatRecordError(f"record_guess failed for {subject_id}") from e
 
@@ -70,7 +74,10 @@ class StatRepository:
     ) -> None:
         try:
             keys = self._resolve_keys(subject_id, is_guest, quiz_date)
-            await self._giveup_script(keys=[keys.key], args=[keys.ttl])
+            counts = RedisDailyCountKeys.from_date(quiz_date)
+            await self._giveup_script(
+                keys=[keys.key, counts.key], args=[keys.ttl, counts.ttl]
+            )
         except redis.RedisError as e:
             raise exc.StatRecordError(f"record_giveup failed for {subject_id}") from e
 
@@ -88,10 +95,25 @@ class StatRepository:
             status=data["status"],
             guess_count=int(data.get("guesses", 0)),
             hint_count=int(data.get("hints", 0)),
+            solve_order=int(data["order"]) if "order" in data else None,
+        )
+
+    async def fetch_daily_counts(self, quiz_date: datetime.date) -> DailyCounts | None:
+        """Return None if nobody has finished that date or the counts expired."""
+        data = await self.redis.hgetall(RedisDailyCountKeys.from_date(quiz_date).key)
+        if not data:
+            return None
+        solved = int(data.pop(RedisDailyCountKeys.SOLVED_FIELD, 0))
+        giveups = int(data.pop(RedisDailyCountKeys.GIVEUP_FIELD, 0))
+        # Every other field is a guess count
+        return DailyCounts(
+            guess_counts={int(guesses): int(n) for guesses, n in data.items()},
+            solved=solved,
+            giveups=giveups,
         )
 
     async def fetch_recent_results(
-        self, user_id: str, end_date: datetime.date
+        self, subject_id: str, is_guest: bool, end_date: datetime.date
     ) -> RecentResults:
         """Fetch the recent window from Redis via pipeline.
 
@@ -101,7 +123,7 @@ class StatRepository:
         dates = [end_date - datetime.timedelta(days=i) for i in range(days)]
         async with self.redis.pipeline(transaction=False) as pipe:
             for d in dates:
-                keys = RedisStatKeys.from_user_and_date(user_id, d)
+                keys = self._resolve_keys(subject_id, is_guest, d)
                 pipe.hgetall(keys.key)
             responses = await pipe.execute()
 
@@ -122,7 +144,7 @@ class StatRepository:
         self, user_id: str, end_date: datetime.date
     ) -> ResultMap:
         """Fetch all records from DB + Redis merged. Redis takes priority for same date."""
-        recent = await self.fetch_recent_results(user_id, end_date)
+        recent = await self.fetch_recent_results(user_id, False, end_date)
         return await self.fetch_full_results(user_id, recent)
 
     async def fetch_full_results(
@@ -274,8 +296,12 @@ class StatRepository:
 
         For each date in the recent window:
         - If guest key absent: skip.
-        - If user key already exists: delete guest key to prevent future conflicts.
+        - If user key already exists: delete guest key to prevent future conflicts,
+          unless the guest solved it and the user record is still in progress.
         - Otherwise: rename guest key to user key.
+
+        The daily counts are left alone: they hold no ids, and the game was
+        already counted when the guest finished it.
 
         Each per-date migration is atomic via a Lua script to avoid TOCTOU races.
         """

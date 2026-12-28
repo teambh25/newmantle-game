@@ -18,7 +18,7 @@ GUESS_RANGES: tuple[tuple[int, int | None], ...] = (
 )
 
 # Percentages of a handful of people mislead, so they are shown from here on.
-MIN_PEOPLE_FOR_PERCENT = 100
+MIN_PEOPLE_FOR_PERCENT = 50
 MAX_SHOWN_SOLVE_ORDER = 100
 
 

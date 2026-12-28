@@ -321,8 +321,8 @@ Authorization: Bearer <token>
 | 필드 | 타입 | 설명 | `null`인 경우 |
 |------|------|------|--------------|
 | `solve_order` | `int \| null` | 그날 몇 번째로 맞혔는지. 맞힌 순간에 정해지고 바뀌지 않음 | 100번째 이후, 포기, 집계를 시작하기 전에 맞힌 기록 |
-| `top_percent` | `int \| null` | 시도 횟수가 적은 순서로 상위 몇 %인지. 같은 횟수는 같은 등수, 정수로 올림(최소 1) | 맞힌 사람이 100명 미만, 포기 |
-| `success_rate` | `int \| null` | 정답 ÷ (정답 + 포기), 정수 % | 끝낸 사람이 100명 미만 |
+| `top_percent` | `int \| null` | 시도 횟수가 적은 순서로 상위 몇 %인지. 같은 횟수는 같은 등수, 정수로 올림(최소 1) | 맞힌 사람이 50명 미만, 포기 |
+| `success_rate` | `int \| null` | 정답 ÷ (정답 + 포기), 정수 % | 끝낸 사람이 50명 미만 |
 | `distribution` | `GuessDistribution \| null` | 맞힌 사람들의 시도 횟수 분포 | 포기 |
 
 **`GuessDistribution`**

@@ -62,9 +62,9 @@ class TestDistribution:
 
 
 class TestTopPercent:
-    def test_hidden_below_100_solvers(self):
-        assert build_daily_result(solved_with(5), counts({5: 99})).top_percent is None
-        assert build_daily_result(solved_with(5), counts({5: 100})).top_percent == 1
+    def test_hidden_below_50_solvers(self):
+        assert build_daily_result(solved_with(5), counts({5: 49})).top_percent is None
+        assert build_daily_result(solved_with(5), counts({5: 50})).top_percent == 2
 
     def test_ties_share_the_better_place(self):
         # 20 people did better, so all 80 tied people are 21st
@@ -80,11 +80,11 @@ class TestTopPercent:
 
 
 class TestSuccessRate:
-    def test_hidden_below_100_finished(self):
+    def test_hidden_below_50_finished(self):
         me = solved_with(5)
 
-        assert build_daily_result(me, counts({5: 60}, giveups=39)).success_rate is None
-        assert build_daily_result(me, counts({5: 60}, giveups=40)).success_rate == 60
+        assert build_daily_result(me, counts({5: 30}, giveups=19)).success_rate is None
+        assert build_daily_result(me, counts({5: 30}, giveups=20)).success_rate == 60
 
 
 class TestSolveOrder:
